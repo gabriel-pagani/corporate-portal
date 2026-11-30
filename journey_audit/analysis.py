@@ -8,7 +8,11 @@ de intervalos, que já traz o tempo de infração de cada dia.
 
 O relatório de afastamentos não gera ocorrência: dele saem o ranking de
 atestados, a lista dos afastamentos do mês e o contexto mostrado ao tratar uma
-ocorrência, sem mudar o tipo dela.
+ocorrência, sem mudar o tipo dela, e a indicação de declaração ou afastamento
+na ausência parcial.
+
+O Sumarizado de sábado e domingo é um relatório à parte, com a Matriz e as
+obras juntas, só para os alertas de fim de semana.
 
 O departamento Serviços/Obras fica fora da auditoria: a jornada dele é
 acompanhada pelo banco de horas das obras.
@@ -31,6 +35,12 @@ REST_PUNCH_COLUMNS = ['1ª batida', '2ª batida']
 
 LEAVE_REASON_COLUMNS = ['Motivo', 'Tipo de afastamento', 'Afastamento', 'Descrição']
 
+# A declaração ou o afastamento que o relatório de ausências traz no próprio dia
+# Na ausência parcial, a declaração e os afastamentos que o relatório de ausências traz
+ABSENCE_LEAVE_COLUMNS = ['Afastamentos', 'Tipo de afastamento', 'Motivo']
+ABSENCE_DOCUMENT_COLUMNS = ['Declaração', *ABSENCE_LEAVE_COLUMNS]
+NO_DOCUMENTS = ('', '')
+
 # A localização de cada relatório, na ordem em que vale. O Departamento é o
 # setor, e não a localização: dele só sai o Serviços/Obras, que fica de fora
 SUMMARY_LOCATION_COLUMNS = ['Localização', 'Cidade']
@@ -42,7 +52,8 @@ REPORT_COLUMNS = {
         'Matrícula', 'Nome', 'Dia', *SUMMARY_LOCATION_COLUMNS, 'Departamento', 'Escala', *PUNCH_COLUMNS, 'Extra',
     ],
     SourceReport.ODD_PUNCHES: ['Matrícula', 'Dia', 'Batidas', *ODD_PUNCH_COLUMNS],
-    SourceReport.ABSENCES: ['Matrícula', 'Dia', 'Ausência integral', 'Ausência parcial', 'Falta', 'Afastamentos'],
+    SourceReport.WEEKEND: ['Matrícula', 'Nome', 'Dia', *SUMMARY_LOCATION_COLUMNS, 'Departamento', 'Escala', *PUNCH_COLUMNS],
+    SourceReport.ABSENCES: ['Matrícula', 'Dia', 'Ausência integral', 'Ausência parcial', 'Falta', *ABSENCE_DOCUMENT_COLUMNS],
     SourceReport.REST: [
         'Matrícula', 'Nome', 'Data do registro', 'Tipo de intervalo', 'Tempo de Infração',
         *REST_LOCATION_COLUMNS, 'Departamento', 'Cargo', *REST_PUNCH_COLUMNS,
@@ -59,6 +70,12 @@ YES = {'sim', 'yes', 'true', '1', 'falta', 'integral'}
 EXCEL_EPOCH = date(1899, 12, 30)
 
 WEEKEND = (SATURDAY, SUNDAY)
+
+# O sábado de Serviços/Obras nas escalas 1.7 e 1.9 vira alerta acima de 4h
+# trabalhadas; na 1.7, também com batida depois do meio-dia
+SATURDAY_SCALES = ('1.7', '1.9')
+SATURDAY_LIMIT = 4 * 60
+SATURDAY_NOON = 12 * 60
 
 # Os dias de descanso (DSR) de cada escala, pelo código com que a escala começa
 # no Sumarizado, como o RH informou. Nesses dias o intervalo não é cobrado. As
@@ -374,7 +391,18 @@ def medical_leaves(rows, start, end):
     return employees
 
 
-def find_occurrences(summary, odd_punches, absences, rests, start, end):
+def day_base(row, employee, day):
+    """O que toda ocorrência tirada de uma linha do Sumarizado guarda do colaborador e do dia."""
+    return {
+        'day': day,
+        'employee_id': employee,
+        'employee_name': row.get('Nome') or 'Sem nome',
+        'location': first_of(row, SUMMARY_LOCATION_COLUMNS) or 'Não informado',
+        'scale': row.get('Escala', ''),
+    }
+
+
+def find_occurrences(summary, odd_punches, absences, rests, leaves, weekend, start, end):
     """
     As ocorrências do período, quantas linhas do Sumarizado entraram na análise
     e os dias de colaborador do departamento Serviços/Obras, que ficaram de fora.
@@ -391,6 +419,10 @@ def find_occurrences(summary, odd_punches, absences, rests, start, end):
         if all(key):
             absences_by_day[key].append(row)
 
+    leaves_by_employee = defaultdict(list)
+    for row in leaves:
+        leaves_by_employee[employee_id(row.get('Matrícula'))].append(row)
+
     found = {}
     analysed = 0
     locations = {}
@@ -405,18 +437,30 @@ def find_occurrences(summary, odd_punches, absences, rests, start, end):
             continue
         analysed += 1
 
-        base = {
-            'day': day,
-            'employee_id': employee,
-            'employee_name': row.get('Nome') or 'Sem nome',
-            'location': first_of(row, SUMMARY_LOCATION_COLUMNS) or 'Não informado',
-            'scale': row.get('Escala', ''),
-        }
+        base = day_base(row, employee, day)
         locations.setdefault((employee, day), base['location'])
-        occurrences = day_occurrences(row, day, odd_by_day.get((employee, day)), absences_by_day.get((employee, day), []))
-        for type, evidence, minutes in occurrences:
+        occurrences = day_occurrences(
+            row, day, odd_by_day.get((employee, day)), absences_by_day.get((employee, day), []),
+            leaves_on(leaves_by_employee[employee], employee, day),
+        )
+        for type, evidence, minutes, (declaration, leave) in occurrences:
             # Linha repetida no relatório não duplica a ocorrência: vale a primeira
-            found.setdefault((day, employee, type), {**base, 'type': type, 'evidence': evidence, 'minutes': minutes})
+            found.setdefault((day, employee, type), {
+                **base, 'type': type, 'evidence': evidence, 'minutes': minutes,
+                'declaration': declaration, 'leave': leave,
+            })
+
+    # O fim de semana vem do relatório dele, com as obras incluídas
+    for row in weekend:
+        employee = employee_id(row.get('Matrícula'))
+        day = parse_day(row.get('Dia'))
+        if not employee or not day or not start <= day <= end:
+            continue
+        for type, evidence, minutes in weekend_occurrences(row, day):
+            found.setdefault((day, employee, type), {
+                **day_base(row, employee, day), 'type': type, 'evidence': evidence, 'minutes': minutes,
+                'declaration': '', 'leave': '',
+            })
 
     # Do relatório de intervalos vale a linha de interjornada com tempo de
     # infração, esteja o dia no Sumarizado ou não; dele só vem a localização,
@@ -442,20 +486,26 @@ def find_occurrences(summary, odd_punches, absences, rests, start, end):
             'type': Occurrence.SHORT_REST,
             'evidence': f'Tipo de intervalo: {kind} · Tempo de Infração: {infraction}{punches}',
             'minutes': round_half_up(abs(duration_minutes(infraction))),
+            'declaration': '',
+            'leave': '',
         })
 
     return list(found.values()), analysed, excluded
 
 
-def day_occurrences(row, day, odd, absences):
-    """Os tipos de ocorrência de um dia do Sumarizado, com a evidência e os minutos de cada um."""
+def day_occurrences(row, day, odd, absences, leaves):
+    """
+    Os tipos de ocorrência de um dia do Sumarizado, com a evidência, os minutos
+    e, na ausência parcial, se há declaração ou afastamento no dia.
+    """
     if odd is not None:
         details = ' · '.join(f'{column}: {odd[column]}' for column in ODD_PUNCH_COLUMNS if odd.get(column))
         yield Occurrence.ODD_PUNCHES, (
             f'Batidas do relatório: {odd.get("Batidas") or details or "ver relatório de batidas ímpares"}.'
-        ), None
+        ), None, NO_DOCUMENTS
 
-    yield from break_occurrences(row, day)
+    for type, evidence, minutes in break_occurrences(row, day):
+        yield type, evidence, minutes, NO_DOCUMENTS
 
     extra = row.get('Extra', '')
     extra_minutes = duration_minutes(extra)
@@ -463,7 +513,7 @@ def day_occurrences(row, day, odd, absences):
         type = Occurrence.LONG_OVERTIME if extra_minutes > 120 else Occurrence.OVERTIME
         yield type, (
             f'Extra informada no sumarizado: {extra} ({format_minutes(extra_minutes)}).'
-        ), round_half_up(extra_minutes)
+        ), round_half_up(extra_minutes), NO_DOCUMENTS
 
     for absence in absences:
         integral = is_yes(absence.get('Ausência integral'))
@@ -472,18 +522,28 @@ def day_occurrences(row, day, odd, absences):
             reasons = '; '.join(
                 reason for reason, present in (('Ausência integral: Sim', integral), ('Falta: Sim', missed)) if present
             )
-            yield Occurrence.ABSENCE, f'Relatório de ausências: {reasons}. Confirmar se a falta procede.', None
+            yield Occurrence.ABSENCE, f'Relatório de ausências: {reasons}. Confirmar se a falta procede.', None, NO_DOCUMENTS
 
         partial = absence.get('Ausência parcial', '')
         if partial and duration_minutes(partial) < 0:
+            away = list(dict.fromkeys([
+                *(leave['reason'] for leave in leaves),
+                *(absence[column] for column in ABSENCE_LEAVE_COLUMNS if absence.get(column)),
+            ]))
+            declaration = absence.get('Declaração', '')
+            documents = [declaration, *away] if declaration else away
+            context = (
+                f'Declaração ou afastamento encontrado: {", ".join(documents)}.' if documents
+                else 'Nenhuma declaração ou afastamento encontrado nos relatórios importados.'
+            )
             yield Occurrence.NEGATIVE_BALANCE, (
                 f'Ausência parcial informada: {partial} ({format_minutes(duration_minutes(partial))}). '
-                'Pode decorrer de atraso, saída antecipada ou intervalo; informação para conferência.'
-            ), None
+                f'Pode decorrer de atraso, saída antecipada ou intervalo; informação para conferência. {context}'
+            ), None, (declaration, ', '.join(away))
 
         leave = absence.get('Afastamentos', '')
         if leave:
-            yield Occurrence.LEAVE, f'Afastamento: {leave}', None
+            yield Occurrence.LEAVE, f'Afastamento: {leave}', None, NO_DOCUMENTS
 
 
 def break_occurrences(row, day):
@@ -525,3 +585,35 @@ def break_occurrences(row, day):
     # Os minutos são o que faltou para completar 1h de intervalo
     if gap < 60:
         yield Occurrence.SHORT_BREAK, f'Batida 2: {second} · Batida 3: {third} · Intervalo calculado: {format_minutes(gap)}.', 60 - gap
+
+
+def weekend_occurrences(row, day):
+    """
+    Os alertas de fim de semana de uma linha do Sumarizado de sábado e domingo,
+    com as horas realizadas somadas aos pares de batidas (1-2, 3-4...). O sábado
+    só é alerta em Serviços/Obras, pelo Departamento, nas escalas 1.7 (batida
+    depois das 12h ou mais de 4h) e 1.9 (mais de 4h); o domingo trabalhado, quando
+    a escala tem descanso no domingo (as 12x36 não têm).
+    """
+    scale = row.get('Escala', '')
+    punches = [row.get(column, '') for column in PUNCH_COLUMNS]
+    listed = ' · '.join(f'Batida {slot}: {raw}' for slot, raw in enumerate(punches, start=1) if raw)
+    if not listed:
+        return
+
+    clocks = [clock_minutes(punch) for punch in punches]
+    worked = sum(
+        (end - start) % 1440 for start, end in zip(clocks[::2], clocks[1::2]) if start is not None and end is not None
+    )
+
+    code = schedule_code(scale)
+    if day.weekday() == SATURDAY and code in SATURDAY_SCALES and is_services_works(row.get('Departamento')):
+        after_noon = any(clock is not None and clock > SATURDAY_NOON for clock in clocks)
+        if worked > SATURDAY_LIMIT or (code == '1.7' and after_noon):
+            rule = 'batida depois das 12h ou mais de 4h trabalhadas' if code == '1.7' else 'mais de 4h trabalhadas'
+            yield Occurrence.SATURDAY_WITHOUT_BREAK, (
+                f'{listed}. Escala {code}, Departamento {row["Departamento"]}: {format_minutes(worked)} '
+                f'trabalhadas pelas batidas. Regra: {rule}.'
+            ), worked
+    elif day.weekday() == SUNDAY and is_rest_day(scale, day):
+        yield Occurrence.SUNDAY_WORK, f'{listed}. A escala {scale} prevê descanso no domingo.', worked

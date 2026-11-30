@@ -49,6 +49,7 @@ class SourceReport(models.Model):
     ODD_PUNCHES = 'I'
     ABSENCES = 'A'
     SUMMARY = 'S'
+    WEEKEND = 'W'
     REST = 'N'
     BANK_HOURS = 'B'
     LEAVES = 'L'
@@ -56,11 +57,14 @@ class SourceReport(models.Model):
         (ODD_PUNCHES, 'Batidas ímpares'),
         (ABSENCES, 'Ausências'),
         (SUMMARY, 'Sumarizado'),
+        (WEEKEND, 'Sumarizado de sábado e domingo'),
         (REST, 'Interjornada'),
         (LEAVES, 'Afastamentos'),
         (BANK_HOURS, 'Banco de horas'),
     ]
-    # Relatórios que não geram ocorrência: não pedem análise nem reabrem a conferência
+    # Relatórios que não geram ocorrência e não reabrem a conferência. Os
+    # afastamentos ainda refazem a análise: dizem se a ausência parcial tem
+    # declaração ou afastamento
     INFORMATIVE = (BANK_HOURS, LEAVES)
 
     competency = models.ForeignKey(Competency, on_delete=models.CASCADE, related_name='reports', verbose_name='Competência')
@@ -102,6 +106,8 @@ class Occurrence(models.Model):
     LONG_OVERTIME = 'H'
     NEGATIVE_BALANCE = 'S'
     LEAVE = 'A'
+    SATURDAY_WITHOUT_BREAK = 'B'
+    SUNDAY_WORK = 'D'
     TYPES = [
         (ODD_PUNCHES, 'Batidas ímpares'),
         (ABSENCE, 'Falta a confirmar'),
@@ -112,7 +118,11 @@ class Occurrence(models.Model):
         (LONG_OVERTIME, 'Horas extras acima de 2h'),
         (NEGATIVE_BALANCE, 'Saldo negativo de jornada'),
         (LEAVE, 'Afastamento informado'),
+        (SATURDAY_WITHOUT_BREAK, 'Alerta de sábado em Serviços/Obras'),
+        (SUNDAY_WORK, 'Trabalho em domingo não previsto'),
     ]
+    # Vêm do Sumarizado de sábado e domingo, que traz também as obras
+    WEEKEND_TYPES = (SATURDAY_WITHOUT_BREAK, SUNDAY_WORK)
 
     ADJUSTED = 'A'
     ADJUSTMENT_REFUSED = 'R'
@@ -146,6 +156,7 @@ class Occurrence(models.Model):
             SUSPENSION, NOT_APPLICABLE,
         ),
         MISSING_BREAK: (BREAK_RECORDED, NOT_NEEDED),
+        SATURDAY_WITHOUT_BREAK: (ADJUSTED, NOT_APPLICABLE),
     }
 
     competency = models.ForeignKey(Competency, on_delete=models.CASCADE, related_name='occurrences', verbose_name='Competência')
@@ -160,8 +171,20 @@ class Occurrence(models.Model):
         blank=True,
         null=True,
         verbose_name='Minutos',
-        help_text='O tempo que a ocorrência mede: as horas extras do dia, o que faltou para 1h de intervalo '
-                  'ou o tempo de infração da interjornada.',
+        help_text='O tempo que a ocorrência mede: as horas extras do dia, o que faltou para 1h de intervalo, '
+                  'o tempo de infração da interjornada ou as horas realizadas no sábado e no domingo.',
+    )
+    declaration = models.CharField(
+        max_length=255,
+        blank=True,
+        verbose_name='Declaração encontrada',
+        help_text='Na ausência parcial: a declaração que o relatório de ausências traz no dia.',
+    )
+    leave = models.CharField(
+        max_length=255,
+        blank=True,
+        verbose_name='Afastamento encontrado',
+        help_text='Na ausência parcial: os afastamentos do dia, do relatório de afastamentos ou do de ausências.',
     )
     in_reports = models.BooleanField(
         default=True,

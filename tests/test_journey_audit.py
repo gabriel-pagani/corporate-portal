@@ -73,12 +73,12 @@ LEAVES = [
 ]
 
 BANK_HOURS = [
-    ['Matrícula', 'Nome do colaborador', 'Localização', 'Saldo anterior', 'SALDO'],
-    ['001', 'Ana Souza', 'Curitiba', '10:00', '-01:30'],
-    ['2', 'Bruno Lima', 'Londrina', '00:00', '12:15'],
+    ['Matrícula', 'Nome do colaborador', 'Função', 'Localização', 'Saldo anterior', 'SALDO'],
+    ['001', 'Ana Souza', 'Pedreira', 'Curitiba', '10:00', '-01:30'],
+    ['2', 'Bruno Lima', '', 'Londrina', '00:00', '12:15'],
     # Sem saldo válido ou sem matrícula, a linha fica de fora
-    ['3', 'Carla Dias', 'Curitiba', '01:00', 'pendente'],
-    ['', 'Sem matrícula', 'Curitiba', '01:00', '02:00'],
+    ['3', 'Carla Dias', '', 'Curitiba', '01:00', 'pendente'],
+    ['', 'Sem matrícula', '', 'Curitiba', '01:00', '02:00'],
 ]
 
 
@@ -223,6 +223,7 @@ def test_editor_sees_import_and_treatment(client, editor):
     assert b'data-report-input="N"' in content
     assert b'data-report-input="L"' in content
     assert b'data-report-input="B"' in content
+    assert b'data-report-input="W"' in content
     assert b'id="treatment-form"' in content
     assert DELETION_NOTE not in content
 
@@ -270,7 +271,8 @@ def test_import_builds_occurrences_from_the_three_reports(client, editor):
         ('2', '2026-10-23', Occurrence.ABSENCE): 'Relatório de ausências: Ausência integral: Sim. Confirmar se a falta procede.',
         ('2', '2026-10-23', Occurrence.NEGATIVE_BALANCE): (
             'Ausência parcial informada: -01:30 (-1h 30min). '
-            'Pode decorrer de atraso, saída antecipada ou intervalo; informação para conferência.'
+            'Pode decorrer de atraso, saída antecipada ou intervalo; informação para conferência. '
+            'Declaração ou afastamento encontrado: Atestado médico.'
         ),
         ('2', '2026-10-23', Occurrence.LEAVE): 'Afastamento: Atestado médico',
         ('2', '2026-10-25', Occurrence.ODD_PUNCHES): 'Batidas do relatório: 08:00 12:00 13:00.',
@@ -329,8 +331,14 @@ def test_bank_hours_report_reads_only_the_saldo_column(client, editor, imported)
     payload = response.json()
     assert payload['reports']['B']['row_count'] == 2
     assert payload['bank_hours'] == [
-        {'employee_id': '1', 'employee_name': 'Ana Souza', 'location': 'Curitiba', 'balance': -90, 'note': '', 'note_by': '', 'note_at': None},
-        {'employee_id': '2', 'employee_name': 'Bruno Lima', 'location': 'Londrina', 'balance': 735, 'note': '', 'note_by': '', 'note_at': None},
+        {
+            'employee_id': '1', 'employee_name': 'Ana Souza', 'role': 'Pedreira', 'location': 'Curitiba', 'balance': -90,
+            'note': '', 'note_by': '', 'note_at': None,
+        },
+        {
+            'employee_id': '2', 'employee_name': 'Bruno Lima', 'role': '', 'location': 'Londrina', 'balance': 735,
+            'note': '', 'note_by': '', 'note_at': None,
+        },
     ]
     # O banco de horas não mexe nas ocorrências nem reabre a conferência
     assert len(payload['occurrences']) == 5
@@ -340,9 +348,12 @@ def test_bank_hours_report_reads_only_the_saldo_column(client, editor, imported)
     response = upload(client, SourceReport.BANK_HOURS, csv_file([
         ['MATRICULA', 'Nome', 'LOCALIZACAO', 'Saldo de banco de horas'], ['5', 'Davi', '', '+02:00'],
     ]))
-    assert [(row['employee_name'], row['location'], row['balance']) for row in response.json()['bank_hours']] == [
-        ('Davi', 'Não informado', 120),
+    assert [(row['employee_name'], row['role'], row['location'], row['balance']) for row in response.json()['bank_hours']] == [
+        ('Davi', '', 'Não informado', 120),
     ]
+    # Sem a coluna Função, o Cargo faz as vezes dela
+    response = upload(client, SourceReport.BANK_HOURS, csv_file([['Matrícula', 'Cargo', 'Localização', 'SALDO'], ['5', 'Servente', 'Obra', '01:00']]))
+    assert response.json()['bank_hours'][0]['role'] == 'Servente'
 
     # A localização vem só da coluna Localização: a Filial não a substitui
     response = upload(client, SourceReport.BANK_HOURS, csv_file([['Matrícula', 'Filial', 'SALDO'], ['1', 'Curitiba', '01:00']]))
@@ -922,7 +933,7 @@ def test_leaves_report_does_not_touch_the_occurrences(client, editor, imported):
     assert response.status_code == 201
     report = response.json()['reports']['L']
     assert (report['file_name'], report['row_count']) == ('afastamentos.csv', 5)
-    # Só informativo: não analisa de novo nem reabre a conferência
+    # Não cria nem tira ocorrência, nem reabre a conferência
     assert set(occurrences()) == before
     imported.refresh_from_db()
     assert imported.finished_at is not None
@@ -1081,6 +1092,155 @@ def test_employee_comparison_puts_each_competency_side_by_side(client, editor):
         ('2', {str(current.id): 1}, {str(current.id): 1}, ['Declaração Médico/Odontológica']),
     ]
 
+    assert client.get(url, {'indicator': 'occurrences', 'types': 'Z'}).status_code == 400
     assert client.get(url, {'indicator': 'outro'}).status_code == 400
     assert client.get(url, {'indicator': 'intra', 'competencies': 'x'}).status_code == 400
     assert client.get(url, {'indicator': 'intra'}).json() == {'employees': []}
+
+
+@pytest.mark.django_db
+def test_employee_comparison_counts_the_chosen_types_and_lists_everyone_in_the_summary(client, editor, imported):
+    # Outra ocorrência também põe o colaborador na lista, com zero nos tipos escolhidos
+    make_occurrence(imported, date(2026, 10, 30), type=Occurrence.SHORT_BREAK, employee='99')
+    url = reverse('journey_audit:employee-comparison-api')
+
+    def compare(*types):
+        response = client.get(url, {'indicator': 'occurrences', 'competencies': [imported.id], 'types': types})
+        assert response.status_code == 200
+        return {row['employee_id']: row['values'].get(str(imported.id), 0) for row in response.json()['employees']}
+
+    # O Bruno está no Sumarizado sem hora extra: entra com zero
+    assert compare(Occurrence.OVERTIME) == {'1': 1, '2': 0, '99': 0}
+    assert compare(Occurrence.OVERTIME, Occurrence.LONG_OVERTIME) == {'1': 2, '2': 0, '99': 0}
+    assert compare()['99'] == 1
+
+
+WEEKEND_HEADER = [
+    'Matrícula', 'Nome', 'Dia', 'Localização', 'Departamento', 'Escala',
+    'Batida 1', 'Batida 2', 'Batida 3', 'Batida 4',
+]
+
+WEEKEND = [
+    # Sábado de Serviços/Obras na 1.7: mais de 4h, ou batida depois das 12h mesmo com menos
+    ['001', 'Ana Souza', '24/10/2026', 'Obra Norte', 'Serviços/Obras', '1.7 Obras', '08:00', '12:30', '', ''],
+    ['5', 'Eva Rocha', '24/10/2026', 'Obra Sul', 'Serviços/Obras', '1.7 Obras', '09:00', '12:30', '', ''],
+    # Na 1.9, só mais de 4h somadas pelos pares de batidas, comece quando começar
+    ['6', 'Fábio Reis', '24/10/2026', 'Obra Sul', 'Serviços/Obras', '1.9 Obras', '10:00', '13:00', '', ''],
+    ['7', 'Gil Prado', '24/10/2026', 'Obra Sul', 'Serviços/Obras', '1.9 Obras', '07:00', '11:00', '12:00', '13:00'],
+    # Exatamente 4h não é alerta
+    ['8', 'Hugo Melo', '24/10/2026', 'Obra Sul', 'Serviços/Obras', '1.9 Obras', '07:00', '11:00', '', ''],
+    # Vale o Departamento, não a Localização; e só as escalas 1.7 e 1.9
+    ['3', 'Carla Dias', '24/10/2026', 'Serviços/Obras', 'Administrativo', '1.9 Obras', '07:00', '13:00', '', ''],
+    ['2', 'Bruno Lima', '24/10/2026', 'Frota', 'Serviços/Obras', '97.1 Seg a Sex', '07:00', '11:00', '12:00', '16:00'],
+    # Domingo trabalhado com descanso no domingo da escala
+    ['2', 'Bruno Lima', '25/10/2026', 'Frota', '', '97.1 Seg a Sex', '08:00', '12:00', '', ''],
+    # A 12x36 não tem descanso fixo; sem batida e fora da competência também não entram
+    ['3', 'Carla Dias', '25/10/2026', 'Matriz', '', '1.11 12x36', '07:00', '19:00', '', ''],
+    ['4', 'Davi', '25/10/2026', 'Matriz', '', '97.1 Seg a Sex', '', '', '', ''],
+    ['4', 'Davi', '18/10/2026', 'Matriz', '', '97.1 Seg a Sex', '08:00', '12:00', '', ''],
+]
+
+
+@pytest.mark.django_db
+def test_weekend_report_finds_saturday_alerts_of_services_works_and_unexpected_sundays(client, editor, imported):
+    response = upload(client, SourceReport.WEEKEND, csv_file([WEEKEND_HEADER, *WEEKEND]))
+    assert response.status_code == 201
+    assert response.json()['reports']['W']['row_count'] == 11
+
+    found = occurrences(type__in=Occurrence.WEEKEND_TYPES)
+    assert {key: (o.location, o.minutes, o.evidence) for key, o in found.items()} == {
+        ('1', '2026-10-24', Occurrence.SATURDAY_WITHOUT_BREAK): (
+            'Obra Norte', 270,
+            'Batida 1: 08:00 · Batida 2: 12:30. Escala 1.7, Departamento Serviços/Obras: 4h 30min trabalhadas '
+            'pelas batidas. Regra: batida depois das 12h ou mais de 4h trabalhadas.',
+        ),
+        ('5', '2026-10-24', Occurrence.SATURDAY_WITHOUT_BREAK): (
+            'Obra Sul', 210,
+            'Batida 1: 09:00 · Batida 2: 12:30. Escala 1.7, Departamento Serviços/Obras: 3h 30min trabalhadas '
+            'pelas batidas. Regra: batida depois das 12h ou mais de 4h trabalhadas.',
+        ),
+        ('7', '2026-10-24', Occurrence.SATURDAY_WITHOUT_BREAK): (
+            'Obra Sul', 300,
+            'Batida 1: 07:00 · Batida 2: 11:00 · Batida 3: 12:00 · Batida 4: 13:00. Escala 1.9, Departamento '
+            'Serviços/Obras: 5h 00min trabalhadas pelas batidas. Regra: mais de 4h trabalhadas.',
+        ),
+        ('2', '2026-10-25', Occurrence.SUNDAY_WORK): (
+            'Frota', 240, 'Batida 1: 08:00 · Batida 2: 12:00. A escala 97.1 Seg a Sex prevê descanso no domingo.',
+        ),
+    }
+    # O relatório de fim de semana não entra na contagem do Sumarizado
+    imported.refresh_from_db()
+    assert imported.analysed_rows == 4
+
+    # Importar o Sumarizado de novo não tira o sábado da obra
+    assert upload(client, SourceReport.SUMMARY, csv_file([SUMMARY_HEADER, *SUMMARY])).status_code == 201
+    assert set(occurrences(type__in=Occurrence.WEEKEND_TYPES)) == set(found)
+
+
+@pytest.mark.django_db
+def test_saturday_alert_is_treated_and_the_sunday_is_informative(client, editor):
+    assert upload(client, SourceReport.WEEKEND, csv_file([WEEKEND_HEADER, *WEEKEND])).status_code == 201
+    saturday = Occurrence.objects.get(type=Occurrence.SATURDAY_WITHOUT_BREAK, employee_id='1')
+    sunday = Occurrence.objects.get(type=Occurrence.SUNDAY_WORK)
+    # O ajuste mensal é só da batida ímpar: não impede o ajuste do sábado
+    make_occurrence(saturday.competency, date(2026, 10, 22), employee='1', treatment=Occurrence.ADJUSTED)
+
+    def treat(occurrence, treatment):
+        return post_json(client, reverse('journey_audit:treatments-api', args=[occurrence.id]), {
+            'treatment': treatment, 'note': 'Ajuste lançado no Ahgora.', 'responsible': 'Carla',
+        })
+
+    assert treat(saturday, Occurrence.BREAK_RECORDED).status_code == 400
+    assert treat(saturday, Occurrence.ADJUSTED).status_code == 201
+    assert treat(sunday, Occurrence.ADJUSTED).status_code == 400
+    history = client.get(reverse('journey_audit:treatments-api', args=[saturday.id])).json()['treatments']
+    assert [entry['treatment'] for entry in history] == [Occurrence.ADJUSTED]
+
+
+@pytest.mark.django_db
+def test_partial_absence_shows_whether_a_document_was_found(client, editor, imported):
+    absences = [
+        ['Matrícula', 'Dia', 'Ausência parcial', 'Declaração'],
+        ['001', '21/10/2026', '-00:30', ''],
+        ['001', '22/10/2026', '-00:20', ''],
+        ['2', '25/10/2026', '-01:00', 'Declaração de comparecimento'],
+    ]
+    assert upload(client, SourceReport.ABSENCES, csv_file(absences)).status_code == 201
+    assert client.post(reverse('journey_audit:competency-finish-api', args=[imported.id])).status_code == 200
+
+    def documents():
+        return {
+            (item['employee_id'], item['day']): (item['declaration'], item['leave'])
+            for item in client.get(reverse('journey_audit:competency-api', args=[imported.id])).json()['occurrences']
+            if item['type'] == Occurrence.NEGATIVE_BALANCE
+        }
+
+    assert documents() == {
+        ('1', '2026-10-21'): ('', ''), ('1', '2026-10-22'): ('', ''), ('2', '2026-10-25'): ('Declaração de comparecimento', ''),
+    }
+    assert Occurrence.objects.get(type=Occurrence.NEGATIVE_BALANCE, employee_id='1', day=date(2026, 10, 21)).evidence.endswith(
+        'Nenhuma declaração ou afastamento encontrado nos relatórios importados.'
+    )
+
+    # O relatório de afastamentos chegado depois também conta, sem reabrir a conferência
+    assert upload(client, SourceReport.LEAVES, csv_file(LEAVES)).status_code == 201
+    assert documents() == {
+        ('1', '2026-10-21'): ('', 'Atestado Médico'),
+        ('1', '2026-10-22'): ('', 'Atestado Médico, Declaração Odontológica'),
+        ('2', '2026-10-25'): ('Declaração de comparecimento', 'Suspensão'),
+    }
+    assert Occurrence.objects.get(type=Occurrence.NEGATIVE_BALANCE, employee_id='1', day=date(2026, 10, 22)).evidence.endswith(
+        'Declaração ou afastamento encontrado: Atestado Médico, Declaração Odontológica.'
+    )
+    imported.refresh_from_db()
+    assert imported.finished_at is not None
+
+
+@pytest.mark.django_db
+def test_migration_marks_the_documents_of_the_saved_partial_absences(client, editor, imported):
+    assert upload(client, SourceReport.ABSENCES, csv_file(ABSENCES)).status_code == 201
+    # A competência foi analisada antes da indicação da declaração
+    Occurrence.objects.update(declaration='', leave='')
+
+    import_module('journey_audit.migrations.0008_weekend_and_partial_absence_documents').reanalyse(apps, None)
+    assert Occurrence.objects.get(type=Occurrence.NEGATIVE_BALANCE).leave == 'Atestado médico'

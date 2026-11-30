@@ -12,8 +12,8 @@ from django.utils import timezone
 
 from journey_audit.models import Competency, Occurrence, OccurrenceTreatment, SourceReport
 from journey_audit.analysis import (
-    balance_minutes, employee_id, find_occurrences, is_unidentified_schedule, leave_events, leaves_on,
-    medical_leaves, normalize,
+    SUMMARY_LOCATION_COLUMNS, balance_minutes, employee_id, find_occurrences, first_of, is_services_works,
+    is_unidentified_schedule, leave_events, leaves_on, medical_leaves, normalize,
 )
 from journey_audit.reports import read_report
 
@@ -31,10 +31,12 @@ PRIORITIES = {
     Occurrence.NEGATIVE_BALANCE: 'Média',
     Occurrence.OVERTIME: 'Baixa',
     Occurrence.LEAVE: 'Baixa',
+    Occurrence.SATURDAY_WITHOUT_BREAK: 'Alta',
+    Occurrence.SUNDAY_WORK: 'Alta',
 }
 
 # O que a análise reescreve a cada importação; a tratativa nunca entra aqui
-ANALYSIS_FIELDS = ['employee_name', 'location', 'scale', 'evidence', 'minutes', 'in_reports']
+ANALYSIS_FIELDS = ['employee_name', 'location', 'scale', 'evidence', 'minutes', 'declaration', 'leave', 'in_reports']
 
 MONTHLY_ADJUSTMENT_ERROR = (
     'Já existe ajuste realizado para esta matrícula no mês. '
@@ -78,10 +80,13 @@ def import_report(start, end, report_type, uploaded_file, user):
             type=report_type,
             defaults={'rows': rows, 'file_name': uploaded_file.name[:255], 'uploaded_by': user},
         )
-        if report_type in SourceReport.INFORMATIVE:
+        if report_type == SourceReport.BANK_HOURS:
             return competency
 
         analyse(competency)
+        if report_type in SourceReport.INFORMATIVE:
+            competency.save(update_fields=['analysed_rows'])
+            return competency
 
         # Relatório novo reabre a conferência: pode ter trazido ocorrência a tratar
         competency.finished_at = None
@@ -104,6 +109,8 @@ def analyse(competency):
         rows.get(SourceReport.ODD_PUNCHES, []),
         rows.get(SourceReport.ABSENCES, []),
         rows.get(SourceReport.REST, []),
+        rows.get(SourceReport.LEAVES, []),
+        rows.get(SourceReport.WEEKEND, []),
         competency.start_date,
         competency.end_date,
     )
@@ -131,10 +138,10 @@ def analyse(competency):
     # O que sumiu dos relatórios continua guardado, com a tratativa que tiver: a
     # recorrência e a regra do ajuste mensal ainda contam com ele. O dia do
     # Serviços/Obras não sumiu, saiu da auditoria: some de vez, a menos que já
-    # tenha tratativa registrada.
+    # tenha tratativa registrada. O fim de semana das obras continua na auditoria.
     leaving = [
         occurrence.pk for occurrence in current.values()
-        if (occurrence.employee_id, occurrence.day) in excluded
+        if (occurrence.employee_id, occurrence.day) in excluded and occurrence.type not in Occurrence.WEEKEND_TYPES
     ]
     Occurrence.objects.filter(pk__in=leaving, treatments__isnull=True).delete()
     gone = [occurrence.pk for occurrence in current.values() if occurrence.in_reports]
@@ -148,9 +155,9 @@ def register_treatment(occurrence, treatment, note, responsible, user):
     if treatment and treatment not in Occurrence.TREATMENTS_BY_TYPE[occurrence.type]:
         raise ValidationError('Escolha um resultado válido para esta ocorrência.')
 
-    # Um ajuste por matrícula em cada mês do calendário, mesmo que o outro dia
-    # do mês tenha caído na competência anterior
-    if treatment == Occurrence.ADJUSTED and Occurrence.objects.filter(
+    # Um ajuste de batida ímpar por matrícula em cada mês do calendário, mesmo
+    # que o outro dia do mês tenha caído na competência anterior
+    if treatment == Occurrence.ADJUSTED and occurrence.type == Occurrence.ODD_PUNCHES and Occurrence.objects.filter(
         type=Occurrence.ODD_PUNCHES,
         treatment=Occurrence.ADJUSTED,
         employee_id=occurrence.employee_id,
@@ -303,11 +310,13 @@ EMPLOYEE_INDICATORS = {
 }
 
 
-def employee_comparison(competency_ids, indicator):
+def employee_comparison(competency_ids, indicator, chosen_types=()):
     """
     O indicador de cada colaborador em cada competência, só de quem tem algum
     registro nelas. Os valores ficam pelo id da competência; nos atestados, os
-    dias de afastamento vão à parte.
+    dias de afastamento vão à parte. No total de ocorrências, chosen_types
+    restringe os tipos contados, e entra também, com zero, quem tem outra
+    ocorrência ou está no Sumarizado das competências fora do Serviços/Obras.
     """
     employees = {}
 
@@ -344,11 +353,20 @@ def employee_comparison(competency_ids, indicator):
         if types:
             occurrences = occurrences.filter(type__in=types)
         labels = dict(Occurrence.TYPES)
+        if indicator == 'occurrences':
+            reports = SourceReport.objects.filter(competency_id__in=competency_ids, type=SourceReport.SUMMARY)
+            for report in reports.order_by('competency__start_date'):
+                for row in report.rows:
+                    employee = employee_id(row.get('Matrícula'))
+                    if employee and not is_services_works(row.get('Departamento')):
+                        entry(employee, row.get('Nome') or 'Sem nome', first_of(row, SUMMARY_LOCATION_COLUMNS) or 'Não informado')
         rows = occurrences.order_by('day').values_list(
             'competency_id', 'employee_id', 'employee_name', 'location', 'type', 'minutes',
         )
         for competency_id, employee, name, location, type, value in rows:
             item = entry(employee, name, location)
+            if chosen_types and type not in chosen_types:
+                continue
             item['values'][competency_id] = item['values'].get(competency_id, 0) + ((value or 0) if minutes else 1)
             item['types'].add(labels[type])
 
@@ -438,6 +456,8 @@ def serialize_occurrence(occurrence):
         'type': occurrence.type,
         'evidence': occurrence.evidence,
         'minutes': occurrence.minutes,
+        'declaration': occurrence.declaration,
+        'leave': occurrence.leave,
         'treatment': occurrence.treatment,
         'note': occurrence.note,
         'responsible': occurrence.responsible,
@@ -477,6 +497,7 @@ def bank_hours(competency):
         rows.append({
             'employee_id': employee,
             'employee_name': row.get('Nome') or 'Sem nome',
+            'role': row.get('Função', ''),
             'location': row.get('Localização') or 'Não informado',
             'balance': balance_minutes(row['Saldo']),
             **serialize_bank_hours_note(notes.get(employee)),

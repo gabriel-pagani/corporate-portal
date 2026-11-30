@@ -21,7 +21,7 @@ const NIVEIS_DE_CALOR = 6;
 const ABAS = [
     'visao-geral', 'ocorrencias', 'intervalos', 'banco-de-horas', 'horas-extras', 'ranking-intrajornada',
     'ranking-interjornada', 'ranking-atestados', 'graficos', 'comparativo-ocorrencias', 'comparativo-colaborador',
-    'recorrencia', 'competencias', 'importar', 'afastamentos',
+    'recorrencia', 'competencias', 'importar', 'afastamentos', 'fim-de-semana',
 ];
 const BANCO_DE_HORAS = 'B';
 const SABADO = 6;
@@ -34,6 +34,10 @@ const INTERVALO_CURTO = 'J';
 const INTERJORNADA = 'N';
 const HORAS_EXTRAS = 'E';
 const HORAS_EXTRAS_ACIMA_DE_2H = 'H';
+const SALDO_NEGATIVO = 'S';
+const SABADO_SEM_INTERVALO = 'B';
+const DOMINGO_TRABALHADO = 'D';
+const TIPOS_DE_FIM_DE_SEMANA = [SABADO_SEM_INTERVALO, DOMINGO_TRABALHADO];
 const TIPOS_DE_INTERVALO = [INTERVALO_CURTO, INTERJORNADA, SEM_MARCACOES];
 const AFASTAMENTO_INFORMADO = 'A';
 const TRATATIVAS_DESFAVORAVEIS = ['F', 'S'];
@@ -47,12 +51,15 @@ const CONFERENCIA = {
     [HORAS_EXTRAS]: 'Informação do sumarizado',
     [HORAS_EXTRAS_ACIMA_DE_2H]: 'Informação do sumarizado',
     [SEM_MARCACOES]: 'Dados insuficientes',
+    [SABADO_SEM_INTERVALO]: 'Calculado pelas batidas',
+    [DOMINGO_TRABALHADO]: 'Conferir com a escala',
 };
 
 const PLACEHOLDERS = {
     [BATIDAS_IMPARES]: 'Descreva o ajuste mensal realizado, o esquecimento confirmado ou a justificativa.',
     [FALTA]: 'Informe a confirmação, o tipo de justificativa ou a suspensão e o período.',
     [SEM_MARCACOES]: 'Informe a conferência e o eventual lançamento do intervalo.',
+    [SABADO_SEM_INTERVALO]: 'Descreva o ajuste realizado no sábado.',
 };
 
 let catalogo = { types: [], treatments: {}, reports: {} };
@@ -69,7 +76,7 @@ let enviando = false;
 let temporizadorPeriodo = null;
 const paginas = {
     ocorrencias: 1, intervalos: 1, banco: 1, extras: 1, intra: 1, inter: 1, atestados: 1, recorrencia: 1,
-    afastamentos: 1, comparaColaboradores: 1,
+    afastamentos: 1, comparaColaboradores: 1, fimDeSemana: 1,
 };
 
 // Os relatórios escolhidos que esperam a confirmação, e o erro de cada um que
@@ -243,11 +250,6 @@ function textoTratativa(ocorrencia) {
     return ocorrencia.treatment ? catalogo.treatments[ocorrencia.treatment] : tipo(ocorrencia.type).pending_label;
 }
 
-function badgePrioridade(prioridade) {
-    const classe = { Alta: 'high', 'Média': 'medium', Baixa: 'neutral' }[prioridade] || 'neutral';
-    return `<span class="badge ${classe}">${escaparHtml(prioridade)}</span>`;
-}
-
 function badgeTratativa(ocorrencia) {
     if (!tipo(ocorrencia.type).actionable) return '<span class="muted">— Informativo</span>';
 
@@ -275,13 +277,18 @@ function opcoesDeLocalizacao(lista) {
     return [...new Set(lista.map((item) => item.location))].sort(comparar).map((nome) => [nome, nome]);
 }
 
+function compararMatriculas(a, b) {
+    return a.employee_id.localeCompare(b.employee_id, 'pt-BR', { numeric: true });
+}
+
 // As listas chegam do servidor por data, colaborador e tipo; a ordenação é
-// estável, e esse continua sendo o desempate
+// estável, e esse continua sendo o último desempate. Na localização, o
+// colaborador desempata: sem isso, cada localização saía na ordem das datas.
 const ORDENACOES = {
     date: (a, b) => a.day.localeCompare(b.day),
     dateDesc: (a, b) => b.day.localeCompare(a.day),
-    name: (a, b) => comparar(a.employee_name, b.employee_name),
-    location: (a, b) => comparar(a.location, b.location),
+    name: (a, b) => comparar(a.employee_name, b.employee_name) || compararMatriculas(a, b),
+    location: (a, b) => comparar(a.location, b.location) || comparar(a.employee_name, b.employee_name) || compararMatriculas(a, b),
     type: (a, b) => comparar(tipo(a.type).label, tipo(b.type).label),
     priority: (a, b) => ORDEM_DE_PRIORIDADE[prioridade(a)] - ORDEM_DE_PRIORIDADE[prioridade(b)],
     largest: (a, b) => (b.minutes || 0) - (a.minutes || 0),
@@ -290,6 +297,34 @@ const ORDENACOES = {
 
 function ordenar(lista, ordem) {
     return [...lista].sort(ORDENACOES[ordem]);
+}
+
+// Caixas de marcar com "Todas" na frente: sem nenhuma marcada, valem todas
+
+function valoresMarcados(id) {
+    return [...document.querySelectorAll(`#${id} input:checked:not([data-check-all])`)].map((caixa) => caixa.value);
+}
+
+function marcarValores(id, valores) {
+    document.querySelectorAll(`#${id} input`).forEach((caixa) => {
+        caixa.checked = caixa.hasAttribute('data-check-all') ? !valores.length : valores.includes(caixa.value);
+    });
+}
+
+// Desenha as caixas de novo mantendo as que estavam marcadas e ainda existem
+function renderizarCaixasDeMarcar(id, opcoes, rotuloTodas) {
+    const marcados = valoresMarcados(id);
+    document.getElementById(id).innerHTML = [
+        `<label><input type="checkbox" data-check-all> ${escaparHtml(rotuloTodas)}</label>`,
+        ...opcoes.map(([valor, rotulo]) => `<label><input type="checkbox" value="${escaparHtml(valor)}"> ${escaparHtml(rotulo)}</label>`),
+    ].join('');
+    marcarValores(id, marcados.filter((valor) => opcoes.some(([opcao]) => opcao === valor)));
+}
+
+// Marcar "Todas" desmarca as outras; marcar ou desmarcar uma acerta o "Todas"
+function aoMarcar(evento) {
+    const id = evento.currentTarget.id;
+    marcarValores(id, evento.target.hasAttribute('data-check-all') ? [] : valoresMarcados(id));
 }
 
 // Competência
@@ -359,12 +394,11 @@ function renderizarSeletorDeCompetencia() {
 
 function preencherSeletoresDeCompetencia() {
     const salvas = competencias.map((item) => [String(item.id), rotuloPeriodo(item.start_date, item.end_date)]);
+    // O ranking de intrajornada não tem seletor: usa a competência aberta no topo
     Object.keys(RANKINGS).forEach((chave) => {
-        preencherOpcoes(
-            document.getElementById(`${chave}-scope`),
-            [['current', 'Competência aberta'], ['all', 'Todas as competências · total'], ...salvas],
-            'current',
-        );
+        const seletor = document.getElementById(`${chave}-scope`);
+        if (!seletor) return;
+        preencherOpcoes(seletor, [['current', 'Competência aberta'], ['all', 'Todas as competências · total'], ...salvas], 'current');
     });
 }
 
@@ -564,6 +598,10 @@ function renderizarIndicadores() {
     Object.entries(valores).forEach(([id, valor]) => {
         document.getElementById(id).textContent = numero(valor);
     });
+    const sabados = contar(ocorrencias, (o) => o.type === SABADO_SEM_INTERVALO);
+    const domingos = contar(ocorrencias, (o) => o.type === DOMINGO_TRABALHADO);
+    document.getElementById('kpi-weekend').textContent = numero(sabados + domingos);
+    document.getElementById('kpi-weekend-breakdown').textContent = `Sábado: ${numero(sabados)} · Domingo: ${numero(domingos)}`;
 
     // Sem o relatório do banco de horas ou de afastamentos, o indicador fica em branco
     const saldos = saldosDoBanco();
@@ -728,7 +766,7 @@ function atualizarFiltros() {
 
 // Os filtros que não dependem dos dados da competência
 function montarFiltrosFixos() {
-    preencherSelect('filter-type', 'Todos os tipos', catalogo.types.map((item) => [item.code, item.label]));
+    renderizarCaixasDeMarcar('filter-types', catalogo.types.map((item) => [item.code, item.label]), 'Todas as ocorrências');
     preencherSelect('filter-treatment', 'Todas as tratativas', [
         ['pendentes', 'Pendentes'],
         ['concluidas', 'Concluídas'],
@@ -741,14 +779,14 @@ function montarFiltrosFixos() {
 function ocorrenciasFiltradas() {
     const busca = normalizar(document.getElementById('occurrence-search').value);
     const colaborador = document.getElementById('filter-employee').value;
-    const tipoFiltro = document.getElementById('filter-type').value;
+    const tiposFiltro = valoresMarcados('filter-types');
     const localizacao = document.getElementById('filter-location').value;
     const prioridadeFiltro = document.getElementById('filter-priority').value;
     const tratativa = document.getElementById('filter-treatment').value;
 
     const filtradas = ocorrencias.filter((ocorrencia) => {
         if (colaborador && ocorrencia.employee_id !== colaborador) return false;
-        if (tipoFiltro && ocorrencia.type !== tipoFiltro) return false;
+        if (tiposFiltro.length && !tiposFiltro.includes(ocorrencia.type)) return false;
         if (localizacao && ocorrencia.location !== localizacao) return false;
         if (prioridadeFiltro && prioridade(ocorrencia) !== prioridadeFiltro) return false;
         if (tratativa === 'pendentes' && !pendente(ocorrencia)) return false;
@@ -764,17 +802,35 @@ function ocorrenciasFiltradas() {
     return ordenar(filtradas, document.getElementById('occurrence-sort').value);
 }
 
+// Só a ausência parcial procura a declaração e o afastamento do dia
+function textoDoDocumento(ocorrencia, campo, ausente) {
+    if (ocorrencia.type !== SALDO_NEGATIVO) return '';
+    return ocorrencia[campo] || ausente;
+}
+
+function celulaDoDocumento(ocorrencia, campo, ausente) {
+    const texto = textoDoDocumento(ocorrencia, campo, ausente);
+    if (!texto) return '<span class="muted">—</span>';
+    return `<span class="badge ${ocorrencia[campo] ? 'done' : 'pending'}">${escaparHtml(texto)}</span>`;
+}
+
+function batidasDaEvidencia(ocorrencia) {
+    return (ocorrencia.evidence.match(/Batida\s*[1-6]:\s*[^·.]+/gi) || []).map((batida) => batida.trim()).join(' · ');
+}
+
 function linhaOcorrencia(ocorrencia) {
     const tipoOcorrencia = tipo(ocorrencia.type);
     return `
         <tr>
-            <td>${dataBr(ocorrencia.day)}</td>
-            <td class="person">${celulaColaborador(ocorrencia)}</td>
             <td>${escaparHtml(ocorrencia.employee_id)}</td>
+            <td class="person">${celulaColaborador(ocorrencia)}</td>
             <td>${escaparHtml(tipoOcorrencia.label)}</td>
+            <td>${dataBr(ocorrencia.day)}</td>
+            <td>${celulaDoDocumento(ocorrencia, 'declaration', 'Não encontrada')}</td>
+            <td>${celulaDoDocumento(ocorrencia, 'leave', 'Não encontrado')}</td>
             <td class="evidence">${escaparHtml(ocorrencia.evidence)}</td>
+            <td class="evidence">${escaparHtml(batidasDaEvidencia(ocorrencia)) || '<span class="muted">—</span>'}</td>
             <td>${escaparHtml(CONFERENCIA[ocorrencia.type] || 'Conferência necessária')}</td>
-            <td>${badgePrioridade(prioridade(ocorrencia))}</td>
             <td>${badgeTratativa(ocorrencia)}</td>
             <td>${botaoAbrir(ocorrencia)}</td>
         </tr>`;
@@ -797,14 +853,17 @@ function renderizarOcorrencias() {
 }
 
 function limparFiltros() {
-    ['occurrence-search', 'filter-employee', 'filter-type', 'filter-location', 'filter-priority', 'filter-treatment']
+    ['occurrence-search', 'filter-employee', 'filter-location', 'filter-priority', 'filter-treatment']
         .forEach((id) => { document.getElementById(id).value = ''; });
+    marcarValores('filter-types', []);
     paginas.ocorrencias = 1;
 }
 
+// O cartão começa pelo tipo dele, que continua podendo ser trocado ou somado a
+// outros; sem tipo, ficam todas as ocorrências, como no menu
 function irParaOcorrencias({ tipoOcorrencia = '', tratativa = '', localizacao = '' } = {}) {
     limparFiltros();
-    document.getElementById('filter-type').value = tipoOcorrencia;
+    marcarValores('filter-types', tipoOcorrencia ? [tipoOcorrencia] : []);
     document.getElementById('filter-treatment').value = tratativa;
     document.getElementById('filter-location').value = localizacao;
     renderizarOcorrencias();
@@ -843,12 +902,11 @@ function renderizarIntervalos() {
         linhas: lista,
         montarLinha: (ocorrencia) => `
             <tr>
-                <td>${dataBr(ocorrencia.day)}</td>
-                <td class="person">${celulaColaborador(ocorrencia)}</td>
                 <td>${escaparHtml(ocorrencia.employee_id)}</td>
+                <td class="person">${celulaColaborador(ocorrencia)}</td>
                 <td>${escaparHtml(tipo(ocorrencia.type).label)}</td>
+                <td>${dataBr(ocorrencia.day)}</td>
                 <td class="evidence">${escaparHtml(ocorrencia.evidence)}</td>
-                <td>${ocorrencia.type === SEM_MARCACOES ? 'Conferência necessária' : CONFERENCIA[ocorrencia.type]}</td>
             </tr>`,
         mensagemVazia: mensagemSemDados('Nenhum alerta de intervalo para os filtros selecionados.'),
         renderizar: renderizarIntervalos,
@@ -869,8 +927,8 @@ function totaisDoBanco(saldos) {
 }
 
 const ORDENACOES_DO_BANCO = {
-    negative: (a, b) => a.balance - b.balance,
-    positive: (a, b) => b.balance - a.balance,
+    negative: (a, b) => a.balance - b.balance || ORDENACOES.name(a, b),
+    positive: (a, b) => b.balance - a.balance || ORDENACOES.name(a, b),
     location: ORDENACOES.location,
     name: ORDENACOES.name,
 };
@@ -881,9 +939,11 @@ function saldosDaLocalizacao() {
 }
 
 function saldosFiltrados() {
-    const busca = normalizar(document.getElementById('bank-search').value);
+    const nome = normalizar(document.getElementById('bank-name').value);
+    const matricula = normalizar(document.getElementById('bank-id').value);
     return saldosDaLocalizacao()
-        .filter((saldo) => !busca || normalizar(`${saldo.employee_name} ${saldo.employee_id}`).includes(busca))
+        .filter((saldo) => (!nome || normalizar(saldo.employee_name).includes(nome))
+            && (!matricula || normalizar(saldo.employee_id).includes(matricula)))
         .sort(ORDENACOES_DO_BANCO[document.getElementById('bank-sort').value]);
 }
 
@@ -905,8 +965,9 @@ function linhaDoBanco(saldo) {
     else if (saldo.balance > 0) classe = 'positive';
     return `
         <tr>
-            <td class="person"><strong>${escaparHtml(saldo.employee_name)}</strong></td>
             <td>${escaparHtml(saldo.employee_id)}</td>
+            <td class="person"><strong>${escaparHtml(saldo.employee_name)}</strong></td>
+            <td>${escaparHtml(saldo.role || '—')}</td>
             <td>${escaparHtml(saldo.location)}</td>
             <td><span class="badge ${classe}">${formatarHoras(saldo.balance)}</span></td>
             <td class="bank-note-cell">${observacao}<div class="note-author">${escaparHtml(autoriaDaObservacao(saldo))}</div></td>
@@ -914,7 +975,7 @@ function linhaDoBanco(saldo) {
 }
 
 function renderizarBancoDeHoras() {
-    // Os totais seguem só a localização; a busca filtra a tabela
+    // Os totais seguem só a localização; a busca pelo nome e pela matrícula filtra a tabela
     const saldos = saldosDaLocalizacao();
     const totais = totaisDoBanco(saldos);
     document.getElementById('bank-net').textContent = formatarHoras(totais.liquido);
@@ -993,12 +1054,11 @@ function renderizarHorasExtras() {
         // O sábado só ganha a etiqueta ao lado da data, sem destacar a linha
         montarLinha: (ocorrencia) => `
             <tr>
-                <td class="nowrap">${dataBr(ocorrencia.day)}${diaDaSemana(ocorrencia.day) === SABADO ? ' <span class="badge neutral">Sábado</span>' : ''}</td>
-                <td>${escaparHtml(ocorrencia.employee_name)}</td>
                 <td>${escaparHtml(ocorrencia.employee_id)}</td>
+                <td>${escaparHtml(ocorrencia.employee_name)}</td>
                 <td>${escaparHtml(ocorrencia.location)}</td>
+                <td class="nowrap">${dataBr(ocorrencia.day)}${diaDaSemana(ocorrencia.day) === SABADO ? ' <span class="badge neutral">Sábado</span>' : ''}</td>
                 <td><span class="badge ${ocorrencia.type === HORAS_EXTRAS_ACIMA_DE_2H ? 'high' : 'neutral'}">${formatarHoras(ocorrencia.minutes)}</span></td>
-                <td>${escaparHtml(ocorrencia.scale || 'Não informada')}</td>
             </tr>`,
         mensagemVazia: mensagemSemDados('Nenhum registro de horas extras para os filtros selecionados.'),
         renderizar: renderizarHorasExtras,
@@ -1013,7 +1073,7 @@ const ORDENACOES_DO_RANKING = {
     count: (a, b) => b.count - a.count || (b.minutes ?? b.days) - (a.minutes ?? a.days) || ORDENACOES.name(a, b),
     minutes: (a, b) => b.minutes - a.minutes || b.count - a.count,
     days: (a, b) => b.days - a.days || b.count - a.count || ORDENACOES.name(a, b),
-    id: (a, b) => a.employee_id.localeCompare(b.employee_id, 'pt-BR', { numeric: true }),
+    id: compararMatriculas,
     reason: (a, b) => comparar(a.reasons.join('; '), b.reasons.join('; ')),
     location: ORDENACOES.location,
     name: ORDENACOES.name,
@@ -1022,8 +1082,8 @@ const ORDENACOES_DO_RANKING = {
 function linhaDoRankingDeIntervalo(item) {
     return `
         <tr>
-            <td class="person"><strong>${escaparHtml(item.employee_name)}</strong></td>
             <td>${escaparHtml(item.employee_id)}</td>
+            <td class="person"><strong>${escaparHtml(item.employee_name)}</strong></td>
             <td>${escaparHtml(item.location)}</td>
             <td>${numero(item.count)}</td>
             <td>${formatarHoras(item.minutes)}</td>
@@ -1033,8 +1093,8 @@ function linhaDoRankingDeIntervalo(item) {
 function linhaDoRankingDeAtestados(item) {
     return `
         <tr>
-            <td class="person"><strong>${escaparHtml(item.employee_name)}</strong></td>
             <td>${escaparHtml(item.employee_id)}</td>
+            <td class="person"><strong>${escaparHtml(item.employee_name)}</strong></td>
             <td>${escaparHtml(item.location)}</td>
             <td>${numero(item.count)}</td>
             <td>${numero(item.days)}</td>
@@ -1062,7 +1122,8 @@ function renderizarRanking(chave) {
 
 async function carregarRanking(chave) {
     const ranking = RANKINGS[chave];
-    const escopo = document.getElementById(`${chave}-scope`).value;
+    const seletor = document.getElementById(`${chave}-scope`);
+    const escopo = seletor ? seletor.value : 'current';
     const id = escopo === 'current' ? competencia && competencia.competency.id : escopo;
     const pedido = ++ranking.pedido;
     ranking.linhas = null;
@@ -1269,11 +1330,11 @@ function renderizarEvolucao() {
     const marcadas = new Set(competenciasEscolhidas('ocorrencias').map((item) => item.id));
     const linhas = (evolucao || []).filter((item) => marcadas.has(item.id));
 
-    // O filtro oferece só os indicadores com algum dado nas competências escolhidas
+    // As caixas oferecem só os indicadores com algum dado nas competências escolhidas
     const disponiveis = indicadoresDaEvolucao().filter((indicador) => linhas.some(indicador.presente));
-    preencherSelect('sector-indicator', 'Todos os indicadores', disponiveis.map((indicador) => [indicador.chave, indicador.rotulo]));
-    const escolhido = document.getElementById('sector-indicator').value;
-    const visiveis = disponiveis.filter((indicador) => !escolhido || indicador.chave === escolhido);
+    renderizarCaixasDeMarcar('sector-indicators', disponiveis.map((indicador) => [indicador.chave, indicador.rotulo]), 'Todos os indicadores');
+    const escolhidos = valoresMarcados('sector-indicators');
+    const visiveis = disponiveis.filter((indicador) => !escolhidos.length || escolhidos.includes(indicador.chave));
 
     const temDados = Boolean(linhas.length && visiveis.length);
     graficos.innerHTML = temDados
@@ -1303,9 +1364,22 @@ async function carregarComparativoDeOcorrencias() {
     renderizarEvolucao();
 }
 
-// O comparativo por colaborador vem do servidor, já com só quem tem registro
-// nas competências escolhidas; o colaborador e a localização filtram aqui
+// O comparativo por colaborador vem do servidor, já com quem entra nas
+// competências e nos tipos escolhidos; o colaborador, a localização e a
+// ordenação ficam aqui
 let comparativoPorColaborador = null;
+
+function totalDoComparativo(item) {
+    return Object.values(item.values).reduce((soma, valor) => soma + valor, 0);
+}
+
+const ORDENACOES_DO_COMPARATIVO = {
+    name: ORDENACOES.name,
+    largest: (a, b) => totalDoComparativo(b) - totalDoComparativo(a) || ORDENACOES.name(a, b),
+    smallest: (a, b) => totalDoComparativo(a) - totalDoComparativo(b) || ORDENACOES.name(a, b),
+    location: ORDENACOES.location,
+    id: compararMatriculas,
+};
 
 function valorDoComparativo(valor, indicador) {
     // O banco de horas sem valor é a competência sem o relatório dele, ou sem o colaborador nele
@@ -1321,8 +1395,8 @@ function linhaDoComparativoPorColaborador(item) {
     }).join('');
     return `
         <tr>
-            <td class="person"><strong>${escaparHtml(item.employee_name)}</strong></td>
             <td>${escaparHtml(item.employee_id)}</td>
+            <td class="person"><strong>${escaparHtml(item.employee_name)}</strong></td>
             <td>${escaparHtml(item.location)}</td>
             <td class="evidence">${escaparHtml(item.types.join('; ') || '—')}</td>
             ${valores}
@@ -1336,15 +1410,16 @@ function renderizarComparativoPorColaborador() {
     const colunas = dados ? dados.competencias : [];
     document.querySelector('#compare-employees-table thead').innerHTML = `
         <tr>
-            <th>Colaborador</th>
             <th>Matrícula</th>
+            <th>Colaborador</th>
             <th>Localização</th>
             <th>Tipo de ocorrência</th>
             ${colunas.map((coluna) => `<th title="${escaparHtml(rotuloPeriodo(coluna.start_date, coluna.end_date))}">${mesDaFolha(coluna.end_date)}</th>`).join('')}
         </tr>`;
 
     const linhas = (dados ? dados.employees : [])
-        .filter((item) => (!colaborador || item.employee_id === colaborador) && (!localizacao || item.location === localizacao));
+        .filter((item) => (!colaborador || item.employee_id === colaborador) && (!localizacao || item.location === localizacao))
+        .sort(ORDENACOES_DO_COMPARATIVO[document.getElementById('employee-sort').value]);
     let mensagem = 'Nenhum colaborador encontrado para os filtros selecionados.';
     if (dados === null) mensagem = 'Carregando...';
     else if (!competencias.length) mensagem = 'Nenhuma competência salva para comparar.';
@@ -1365,6 +1440,10 @@ async function carregarComparativoPorColaborador() {
     const pedido = ++pedidosDeComparativo.colaboradores;
     const escolhidas = competenciasEscolhidas('colaboradores');
     const indicador = document.getElementById('employee-indicator').value;
+    // Os tipos só valem no total de ocorrências; os outros indicadores já têm os deles
+    const porTipo = indicador === 'occurrences';
+    document.getElementById('employee-types-box').hidden = !porTipo;
+    renderizarCaixasDeMarcar('employee-types', catalogo.types.map((item) => [item.code, item.label]), 'Todas as ocorrências');
     comparativoPorColaborador = null;
     paginas.comparaColaboradores = 1;
     renderizarComparativoPorColaborador();
@@ -1373,6 +1452,7 @@ async function carregarComparativoPorColaborador() {
     if (escolhidas.length) {
         const parametros = new URLSearchParams({ indicator: indicador });
         escolhidas.forEach((item) => parametros.append('competencies', item.id));
+        if (porTipo) valoresMarcados('employee-types').forEach((codigo) => parametros.append('types', codigo));
         try {
             dados.employees = (await requisitar(`${COMPARATIVO_POR_COLABORADOR_API_URL}?${parametros}`)).employees;
         } catch (erro) {
@@ -1713,6 +1793,37 @@ function renderizarAfastamentos() {
     document.getElementById('leaves-export').disabled = lista.length === 0;
 }
 
+// Sábado e domingo
+
+function celulaDaTratativaDeFimDeSemana(ocorrencia) {
+    if (!tipo(ocorrencia.type).actionable) return '<span class="muted">— Informativo</span>';
+    return `<div class="row-actions">${badgeTratativa(ocorrencia)}${botaoAbrir(ocorrencia)}</div>`;
+}
+
+function renderizarFimDeSemana() {
+    let mensagem = 'Nenhum alerta de sábado ou domingo nesta competência.';
+    if (competencia && !competencia.reports.W) {
+        mensagem = 'Importe o Sumarizado de sábado e domingo na aba Importar Relatórios.';
+    }
+    renderizarTabela({
+        id: 'weekend',
+        chave: 'fimDeSemana',
+        linhas: ocorrencias.filter((o) => TIPOS_DE_FIM_DE_SEMANA.includes(o.type)),
+        montarLinha: (ocorrencia) => `
+            <tr>
+                <td>${escaparHtml(ocorrencia.employee_id)}</td>
+                <td class="person">${celulaColaborador(ocorrencia)}</td>
+                <td>${escaparHtml(tipo(ocorrencia.type).label)}</td>
+                <td class="nowrap">${dataBr(ocorrencia.day)}</td>
+                <td class="evidence">${escaparHtml(ocorrencia.evidence)}</td>
+                <td>${ocorrencia.minutes === null ? '—' : formatarHoras(ocorrencia.minutes)}</td>
+                <td>${celulaDaTratativaDeFimDeSemana(ocorrencia)}</td>
+            </tr>`,
+        mensagemVazia: mensagemSemDados(mensagem),
+        renderizar: renderizarFimDeSemana,
+    });
+}
+
 // Recorrência
 
 function renderizarRecorrencia() {
@@ -1978,32 +2089,34 @@ function exportarPlanilha(nome, aba, cabecalho, linhas, larguras) {
 function exportarOcorrencias() {
     const cabecalho = [
         'Competência início', 'Competência fim', 'Data', 'Matrícula', 'Colaborador', 'Localização', 'Ocorrência',
-        'Evidência', 'Prioridade', 'Tratativa', 'Observação', 'Responsável', 'Atualizado em', 'Escala',
+        'Declaração', 'Afastamento', 'Evidência', 'Batidas', 'Prioridade', 'Tratativa', 'Observação', 'Responsável', 'Atualizado em', 'Escala',
     ];
     const linhas = ocorrenciasFiltradas().map((ocorrencia) => {
         const tipoOcorrencia = tipo(ocorrencia.type);
         return [
             dataBr(periodo.start_date), dataBr(periodo.end_date), dataBr(ocorrencia.day), ocorrencia.employee_id,
-            ocorrencia.employee_name, ocorrencia.location, tipoOcorrencia.label, ocorrencia.evidence,
+            ocorrencia.employee_name, ocorrencia.location, tipoOcorrencia.label,
+            textoDoDocumento(ocorrencia, 'declaration', 'Não encontrada'), textoDoDocumento(ocorrencia, 'leave', 'Não encontrado'),
+            ocorrencia.evidence, batidasDaEvidencia(ocorrencia),
             prioridade(ocorrencia), tipoOcorrencia.actionable ? textoTratativa(ocorrencia) : 'Informativo',
             ocorrencia.note, ocorrencia.responsible, dataHoraBr(ocorrencia.treated_at), ocorrencia.scale,
         ];
     });
 
-    exportarPlanilha('auditoria-jornada', 'Ocorrências', cabecalho, linhas, [12, 12, 11, 11, 30, 22, 30, 60, 10, 26, 40, 22, 16, 30]);
+    exportarPlanilha('auditoria-jornada', 'Ocorrências', cabecalho, linhas, [12, 12, 11, 11, 30, 22, 30, 24, 24, 60, 30, 10, 26, 40, 22, 16, 30]);
 }
 
 function exportarBancoDeHoras() {
     const competenciaExportada = rotuloPeriodo(periodo.start_date, periodo.end_date);
     const linhas = saldosFiltrados().map((saldo) => [
-        competenciaExportada, saldo.employee_name, saldo.employee_id, saldo.location, formatarHoras(saldo.balance), saldo.note,
+        competenciaExportada, saldo.employee_id, saldo.employee_name, saldo.role, saldo.location, formatarHoras(saldo.balance), saldo.note,
     ]);
     exportarPlanilha(
         'banco-de-horas',
         'Banco de horas',
-        ['Competência', 'Colaborador', 'Matrícula', 'Localização', 'Saldo', 'Observações / justificativas'],
+        ['Competência', 'Matrícula', 'Colaborador', 'Função', 'Localização', 'Saldo', 'Observações / justificativas'],
         linhas,
-        [24, 30, 11, 22, 10, 50],
+        [24, 11, 30, 24, 22, 10, 50],
     );
 }
 
@@ -2071,6 +2184,7 @@ function irParaIntervalos(tipoOcorrencia) {
 }
 
 const ATALHOS = {
+    all: () => irParaOcorrencias(),
     pending: () => irParaOcorrencias({ tratativa: 'pendentes' }),
     absences: () => irParaOcorrencias({ tipoOcorrencia: FALTA, tratativa: 'pendentes' }),
     'missing-break': () => irParaOcorrencias({ tipoOcorrencia: SEM_MARCACOES }),
@@ -2125,6 +2239,7 @@ function renderizarTudo() {
     renderizarBancoDeHoras();
     renderizarHorasExtras();
     renderizarAfastamentos();
+    renderizarFimDeSemana();
     renderizarGraficos();
     renderizarCompetencias();
     const aba = abaAtual();
@@ -2137,15 +2252,17 @@ document.addEventListener('DOMContentLoaded', () => {
     competencias = lerJson('competencies-data');
     responsavelPadrao = lerJson('responsible-data');
     periodo = lerJson('period-data');
-    // Cada tipo fica com a sua série de cor, na ordem do catálogo
-    catalogo.types.forEach((item, indice) => { tipos[item.code] = { ...item, serie: indice + 1 }; });
+    // Cada tipo fica com a sua série de cor, na ordem do catálogo; a paleta tem
+    // nove, e os tipos que passam disso ficam com a última, o cinza
+    catalogo.types.forEach((item, indice) => { tipos[item.code] = { ...item, serie: Math.min(indice + 1, 9) }; });
 
     montarFiltrosFixos();
     configurarDicas();
     document.addEventListener('click', aoClicar);
 
+    // Pelo menu, as ocorrências abrem sempre todas, sem o filtro de um cartão
     document.querySelectorAll('[data-tab]').forEach((botao) => {
-        botao.addEventListener('click', () => trocarAba(botao.dataset.tab));
+        botao.addEventListener('click', () => (botao.dataset.tab === 'ocorrencias' ? irParaOcorrencias() : trocarAba(botao.dataset.tab)));
     });
 
     document.getElementById('competency-select').addEventListener('change', (evento) => {
@@ -2173,8 +2290,12 @@ document.addEventListener('DOMContentLoaded', () => {
         renderizarOcorrencias();
     };
     document.getElementById('occurrence-search').addEventListener('input', aoFiltrarOcorrencias);
-    ['filter-employee', 'filter-type', 'filter-location', 'filter-priority', 'filter-treatment', 'occurrence-sort'].forEach((id) => {
+    ['filter-employee', 'filter-location', 'filter-priority', 'filter-treatment', 'occurrence-sort'].forEach((id) => {
         document.getElementById(id).addEventListener('change', aoFiltrarOcorrencias);
+    });
+    document.getElementById('filter-types').addEventListener('change', (evento) => {
+        aoMarcar(evento);
+        aoFiltrarOcorrencias();
     });
     document.getElementById('clear-filters').addEventListener('click', () => {
         limparFiltros();
@@ -2195,7 +2316,7 @@ document.addEventListener('DOMContentLoaded', () => {
         paginas.banco = 1;
         renderizarBancoDeHoras();
     };
-    document.getElementById('bank-search').addEventListener('input', aoFiltrarBanco);
+    ['bank-name', 'bank-id'].forEach((id) => document.getElementById(id).addEventListener('input', aoFiltrarBanco));
     ['bank-location', 'bank-sort'].forEach((id) => {
         document.getElementById(id).addEventListener('change', aoFiltrarBanco);
     });
@@ -2233,7 +2354,8 @@ document.addEventListener('DOMContentLoaded', () => {
             paginas[chave] = 1;
             renderizarRanking(chave);
         };
-        document.getElementById(`${chave}-scope`).addEventListener('change', () => carregarRanking(chave));
+        const seletor = document.getElementById(`${chave}-scope`);
+        if (seletor) seletor.addEventListener('change', () => carregarRanking(chave));
         document.getElementById(`${chave}-search`).addEventListener('input', aoFiltrarRanking);
         [`${chave}-location`, `${chave}-sort`].forEach((id) => {
             const campo = document.getElementById(id);
@@ -2243,7 +2365,10 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Os totais de todas as competências já estão carregados: marcar outra
     // competência ou escolher o indicador só redesenha os gráficos
-    document.getElementById('sector-indicator').addEventListener('change', renderizarEvolucao);
+    document.getElementById('sector-indicators').addEventListener('change', (evento) => {
+        aoMarcar(evento);
+        renderizarEvolucao();
+    });
     document.addEventListener('change', (evento) => {
         const caixa = evento.target.closest('[data-compare-check]');
         if (!caixa) return;
@@ -2254,7 +2379,11 @@ document.addEventListener('DOMContentLoaded', () => {
         else carregarComparativoPorColaborador();
     });
     document.getElementById('employee-indicator').addEventListener('change', carregarComparativoPorColaborador);
-    ['employee-filter', 'employee-location'].forEach((id) => {
+    document.getElementById('employee-types').addEventListener('change', (evento) => {
+        aoMarcar(evento);
+        carregarComparativoPorColaborador();
+    });
+    ['employee-filter', 'employee-location', 'employee-sort'].forEach((id) => {
         document.getElementById(id).addEventListener('change', () => {
             paginas.comparaColaboradores = 1;
             renderizarComparativoPorColaborador();

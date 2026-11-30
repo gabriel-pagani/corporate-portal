@@ -94,7 +94,7 @@
                     <button type="button" class="kpi" data-shortcut="pending">
                         <span class="kpi-label"><i class="fas fa-hourglass-half kpi-icon icon-pending" aria-hidden="true"></i> Tratativas pendentes</span>
                         <strong class="kpi-value" id="kpi-pending">0</strong>
-                        <span class="kpi-hint">Batidas ímpares, faltas e intervalos</span>
+                        <span class="kpi-hint">Batidas ímpares, faltas, intervalos e sábados</span>
                     </button>
                     <button type="button" class="kpi" data-shortcut="absences">
                         <span class="kpi-label"><i class="fas fa-user-xmark kpi-icon icon-alert" aria-hidden="true"></i> Faltas a confirmar</span>
@@ -140,6 +140,11 @@
                         <span class="kpi-label"><i class="fas fa-business-time kpi-icon icon-alert" aria-hidden="true"></i> Horas extras acima de 2h</span>
                         <strong class="kpi-value" id="kpi-long-overtime">0</strong>
                         <span class="kpi-hint">Alerta diário, sem tratativa obrigatória</span>
+                    </button>
+                    <button type="button" class="kpi" data-go-tab="fim-de-semana">
+                        <span class="kpi-label"><i class="fas fa-calendar-week kpi-icon icon-alert" aria-hidden="true"></i> Alertas de sábado e domingo</span>
+                        <strong class="kpi-value" id="kpi-weekend">0</strong>
+                        <span class="kpi-hint" id="kpi-weekend-breakdown">Sábado: 0 · Domingo: 0</span>
                     </button>
                 </section>
 
@@ -201,7 +206,7 @@
                 <section class="card">
                     <div class="card-header">
                         <h2>Casos prioritários pendentes</h2>
-                        <button type="button" class="button" data-go-tab="ocorrencias">Ver todas as ocorrências</button>
+                        <button type="button" class="button" data-shortcut="all">Ver todas as ocorrências</button>
                     </div>
                     <div class="table-wrapper">
                         <table id="priority-table">
@@ -234,7 +239,6 @@
                     <div class="filters">
                         <input type="search" id="occurrence-search" placeholder="Pesquise colaborador, matrícula, tipo ou batidas..." aria-label="Pesquisar ocorrências">
                         <select id="filter-employee" aria-label="Colaborador"></select>
-                        <select id="filter-type" aria-label="Tipo de ocorrência"></select>
                         <select id="filter-location" aria-label="Localização"></select>
                         <select id="filter-priority" aria-label="Prioridade">
                             <option value="">Todas as prioridades</option>
@@ -251,19 +255,25 @@
                             <option value="priority">Ordenar por prioridade</option>
                         </select>
                     </div>
+                    <fieldset class="competency-checks">
+                        <legend>Tipos de ocorrência</legend>
+                        <div id="filter-types" class="check-list" data-type-checks></div>
+                    </fieldset>
                     <div class="table-wrapper">
                         <table id="occurrences-table">
                             <thead>
                                 <tr>
-                                    <th>Data</th>
-                                    <th>Colaborador</th>
                                     <th>Matrícula</th>
+                                    <th>Colaborador</th>
                                     <th>Ocorrência</th>
-                                    <th>Evidência / batidas</th>
+                                    <th>Data</th>
+                                    <th>Declaração</th>
+                                    <th>Afastamento</th>
+                                    <th>Evidência</th>
+                                    <th>Batidas</th>
                                     <th>Conferência</th>
-                                    <th>Prioridade</th>
                                     <th>Tratativa</th>
-                                    <th></th>
+                                    <th>Ação</th>
                                 </tr>
                             </thead>
                             <tbody></tbody>
@@ -277,7 +287,9 @@
                 <details class="card help">
                     <summary>Como interpretar os alertas</summary>
                     <div class="help-text">
-                        <p><strong>Tratativa obrigatória somente em três situações:</strong> batidas ímpares (registrar a observação do ajuste mensal), falta ou ausência integral (confirmar se a falta procede) e intervalo sem marcações suficientes (verificar e lançar quando necessário).</p>
+                        <p><strong>Tratativa obrigatória somente em quatro situações:</strong> batidas ímpares (registrar a observação do ajuste mensal), falta ou ausência integral (confirmar se a falta procede), intervalo sem marcações suficientes (verificar e lançar quando necessário) e alerta de sábado em Serviços/Obras (registrar o ajuste realizado).</p>
+                        <p><strong>Sábado e domingo:</strong> vêm do Sumarizado de sábado e domingo, que traz a Matriz e as obras. O sábado vira alerta só em Serviços/Obras, pelo Departamento: na escala 1.7, com batida depois das 12h ou mais de 4h trabalhadas; na 1.9, com mais de 4h trabalhadas (exatamente 4h não é alerta); o domingo, quando há batida e a escala prevê descanso no domingo. As escalas 12x36 não têm descanso fixo.</p>
+                        <p><strong>Ausência parcial:</strong> as colunas Declaração e Afastamento mostram a declaração do relatório de ausências e os afastamentos do dia, do relatório de afastamentos ou do de ausências.</p>
                         <p><strong>Intervalo:</strong> só é cobrado no dia em que a escala prevê intervalo (como em "08:00 às 12:00 e 13:00 às 17:00"), e nunca no dia de descanso (DSR) dela. É calculado pelas colunas Batida 2 e Batida 3; se uma delas estiver ausente, o alerta exibe todas as batidas disponíveis, identificadas por posição. Com a escala em branco ou NaN:NaN, todo dia com batida pede a conferência manual, com prioridade média. Se não houver nenhuma batida, não é criado alerta de intervalo; a falta depende do relatório de ausências.</p>
                         <p><strong>Serviços/Obras:</strong> os colaboradores desse departamento ficam fora da auditoria, porque a jornada deles é acompanhada pelo Banco de Horas Obras.</p>
                         <p><strong>Interjornada:</strong> vem do relatório de intervalos. Entram só as linhas com "Tipo de intervalo" igual a Interjornada e o "Tempo de Infração" preenchido, mesmo que o dia não esteja no Sumarizado.</p>
@@ -309,12 +321,11 @@
                         <table id="intervals-table">
                             <thead>
                                 <tr>
-                                    <th>Data</th>
-                                    <th>Colaborador</th>
                                     <th>Matrícula</th>
+                                    <th>Colaborador</th>
                                     <th>Alerta</th>
+                                    <th>Data</th>
                                     <th>Batidas / evidência</th>
-                                    <th>Confiança</th>
                                 </tr>
                             </thead>
                             <tbody></tbody>
@@ -330,7 +341,8 @@
                     <div class="card-header">
                         <h2>Banco de Horas Obras</h2>
                         <div class="toolbar">
-                            <input type="search" id="bank-search" placeholder="Pesquise colaborador ou matrícula..." aria-label="Pesquisar no banco de horas">
+                            <input type="search" id="bank-name" placeholder="Colaborador" aria-label="Buscar pelo nome do colaborador">
+                            <input type="search" id="bank-id" placeholder="Matrícula" aria-label="Buscar pela matrícula" inputmode="numeric">
                             <select id="bank-location" aria-label="Localização"></select>
                             <select id="bank-sort" aria-label="Ordenar banco de horas">
                                 <option value="negative">Mais negativo</option>
@@ -375,11 +387,12 @@
                         <table id="bank-table">
                             <thead>
                                 <tr>
-                                    <th>Colaborador</th>
                                     <th>Matrícula</th>
+                                    <th>Colaborador</th>
+                                    <th>Função</th>
                                     <th>Localização</th>
                                     <th>Saldo</th>
-                                    <th>Observações / justificativas</th>
+                                    <th>Obs</th>
                                 </tr>
                             </thead>
                             <tbody></tbody>
@@ -430,12 +443,11 @@
                         <table id="overtime-table">
                             <thead>
                                 <tr>
-                                    <th>Data</th>
-                                    <th>Colaborador</th>
                                     <th>Matrícula</th>
+                                    <th>Colaborador</th>
                                     <th>Localização</th>
+                                    <th>Data</th>
                                     <th>Horas extras</th>
-                                    <th>Escala</th>
                                 </tr>
                             </thead>
                             <tbody></tbody>
@@ -449,12 +461,8 @@
             <div class="tab-panel" data-panel="ranking-intrajornada" hidden>
                 <section class="card">
                     <h2>Ranking de Intrajornada Matriz</h2>
-                    <p class="section-hint">Colaboradores pela quantidade de intrajornadas inferiores a 1h e pelo tempo que faltou para completar 1h de intervalo, calculado pelas batidas. Considera o que ainda está nos relatórios de cada competência.</p>
+                    <p class="section-hint">Colaboradores pela quantidade de intrajornadas inferiores a 1h e pelo tempo que faltou para completar 1h de intervalo, calculado pelas batidas, na competência escolhida no topo da página. Considera o que ainda está nos relatórios dela.</p>
                     <div class="controls">
-                        <div class="field">
-                            <label for="intra-scope">Competência</label>
-                            <select id="intra-scope"></select>
-                        </div>
                         <div class="field">
                             <label for="intra-location">Localização</label>
                             <select id="intra-location"></select>
@@ -478,11 +486,11 @@
                         <table id="intra-table">
                             <thead>
                                 <tr>
-                                    <th>Colaborador</th>
                                     <th>Matrícula</th>
+                                    <th>Colaborador</th>
                                     <th>Localização</th>
                                     <th>Ocorrências</th>
-                                    <th>Tempo insuficiente</th>
+                                    <th>Tempo insuficiente total</th>
                                 </tr>
                             </thead>
                             <tbody></tbody>
@@ -524,8 +532,8 @@
                         <table id="inter-table">
                             <thead>
                                 <tr>
-                                    <th>Colaborador</th>
                                     <th>Matrícula</th>
+                                    <th>Colaborador</th>
                                     <th>Localização</th>
                                     <th>Ocorrências</th>
                                     <th>Tempo total</th>
@@ -572,8 +580,8 @@
                         <table id="atestados-table">
                             <thead>
                                 <tr>
-                                    <th>Colaborador</th>
                                     <th>Matrícula</th>
+                                    <th>Colaborador</th>
                                     <th>Localização</th>
                                     <th>Atestados e declarações</th>
                                     <th>Dias de afastamento</th>
@@ -711,6 +719,31 @@
                 </section>
             </div>
 
+            <div class="tab-panel" data-panel="fim-de-semana" hidden>
+                <section class="card">
+                    <h2>Alertas de sábado e domingo</h2>
+                    <p class="section-hint">Do Sumarizado de sábado e domingo, com a Matriz e as obras. As horas realizadas vão da primeira à última batida do dia. Depois do ajuste, registre a tratativa do sábado; o domingo é informativo.</p>
+                    <div class="table-wrapper">
+                        <table id="weekend-table">
+                            <thead>
+                                <tr>
+                                    <th>Matrícula</th>
+                                    <th>Colaborador</th>
+                                    <th>Ocorrência</th>
+                                    <th>Data</th>
+                                    <th>Batidas</th>
+                                    <th>Horas realizadas</th>
+                                    <th>Tratativa</th>
+                                </tr>
+                            </thead>
+                            <tbody></tbody>
+                        </table>
+                    </div>
+                    <div id="weekend-empty" class="empty" hidden></div>
+                    <div id="weekend-pagination" class="pagination-container" aria-label="Paginação dos alertas de sábado e domingo"></div>
+                </section>
+            </div>
+
             <div class="tab-panel" data-panel="comparativo-ocorrencias" hidden>
                 <section class="card">
                     <h2>Comparativo de Ocorrências</h2>
@@ -719,12 +752,10 @@
                         <legend>Competências para comparar</legend>
                         <div id="sector-competencies" class="check-list"></div>
                     </fieldset>
-                    <div class="controls">
-                        <div class="field">
-                            <label for="sector-indicator">Indicador</label>
-                            <select id="sector-indicator"></select>
-                        </div>
-                    </div>
+                    <fieldset class="competency-checks">
+                        <legend>Tipos de ocorrência e indicadores</legend>
+                        <div id="sector-indicators" class="check-list" data-type-checks></div>
+                    </fieldset>
                     <div id="evolution-charts" class="evolution-grid"></div>
                     <div id="evolution-empty" class="empty" hidden></div>
                 </section>
@@ -733,10 +764,14 @@
             <div class="tab-panel" data-panel="comparativo-colaborador" hidden>
                 <section class="card">
                     <h2>Comparativo por Colaborador</h2>
-                    <p class="section-hint">O indicador de cada colaborador nas competências escolhidas, uma coluna por competência. Entram só os colaboradores com algum registro nelas.</p>
+                    <p class="section-hint">O indicador de cada colaborador nas competências escolhidas, uma coluna por competência. No total de ocorrências entram todos os colaboradores do Sumarizado e os que têm alguma ocorrência, contando só os tipos marcados; nos outros indicadores, só quem tem algum registro.</p>
                     <fieldset class="competency-checks">
                         <legend>Competências para comparar</legend>
                         <div id="employee-competencies" class="check-list"></div>
+                    </fieldset>
+                    <fieldset class="competency-checks" id="employee-types-box">
+                        <legend>Tipos de ocorrência</legend>
+                        <div id="employee-types" class="check-list" data-type-checks></div>
                     </fieldset>
                     <div class="controls">
                         <div class="field">
@@ -757,6 +792,16 @@
                         <div class="field">
                             <label for="employee-location">Localização</label>
                             <select id="employee-location"></select>
+                        </div>
+                        <div class="field">
+                            <label for="employee-sort">Ordenar por</label>
+                            <select id="employee-sort">
+                                <option value="name">Colaborador (A–Z)</option>
+                                <option value="largest">Maior total nas competências</option>
+                                <option value="smallest">Menor total nas competências</option>
+                                <option value="location">Localização</option>
+                                <option value="id">Matrícula</option>
+                            </select>
                         </div>
                     </div>
                     <div class="table-wrapper">
@@ -799,7 +844,7 @@
             <div class="tab-panel" data-panel="importar" hidden>
                 <section class="card">
                     <h2>Importar Relatórios</h2>
-                    <p class="section-hint" id="reports-hint">Importe os relatórios originais do Ahgora em .xlsx ou .csv para a competência aberta. As ocorrências são montadas a partir do Sumarizado; as batidas ímpares e as ausências complementam cada dia, a interjornada vem do relatório de intervalos e os afastamentos dão o contexto das ocorrências, a lista dos afastamentos do mês e o ranking de atestados. O departamento Serviços/Obras fica fora da auditoria.</p>
+                    <p class="section-hint" id="reports-hint">Importe os relatórios originais do Ahgora em .xlsx ou .csv para a competência aberta. As ocorrências são montadas a partir do Sumarizado; as batidas ímpares e as ausências complementam cada dia, a interjornada vem do relatório de intervalos, os alertas de sábado e domingo vêm do sumarizado deles e os afastamentos dão o contexto das ocorrências, a lista dos afastamentos do mês e o ranking de atestados. O departamento Serviços/Obras fica fora da auditoria.</p>
                     <div class="upload-grid">
                         <div class="upload-slot">
                             <h3>1. Batidas ímpares</h3>
@@ -840,6 +885,14 @@
                             <input type="file" accept=".xlsx,.csv" data-report-input="L" aria-label="Selecionar o relatório de afastamentos">
                             {% endif %}
                             <p class="report-state" data-report-state="L"></p>
+                        </div>
+                        <div class="upload-slot">
+                            <h3>6. Sumarizado de sábado e domingo</h3>
+                            <p class="muted">Sumarizado consolidado com a Matriz e as obras, usado só para os alertas de sábado em Serviços/Obras e de trabalho em domingo não previsto.</p>
+                            {% if permissions.change %}
+                            <input type="file" accept=".xlsx,.csv" data-report-input="W" aria-label="Selecionar o sumarizado de sábado e domingo">
+                            {% endif %}
+                            <p class="report-state" data-report-state="W"></p>
                         </div>
                     </div>
                     {% if permissions.change %}

@@ -29,6 +29,7 @@ REQUIRED_COLUMNS = {
     SourceReport.ODD_PUNCHES: ['Matrícula', 'Dia'],
     SourceReport.ABSENCES: ['Matrícula', 'Dia'],
     SourceReport.SUMMARY: ['Matrícula', 'Dia'],
+    SourceReport.WEEKEND: ['Matrícula', 'Dia'],
     SourceReport.REST: ['Matrícula', 'Data do registro', 'Tipo de intervalo', 'Tempo de Infração'],
     SourceReport.LEAVES: ['Matrícula', ('Data início', 'Dia'), tuple(LEAVE_REASON_COLUMNS)],
 }
@@ -117,7 +118,10 @@ def project_bank_hours(rows):
             'A planilha do banco de horas precisa ter a coluna Localização. '
             'A coluna Filial não é usada no lugar dela.'
         )
-    columns = {'Matrícula': find('matricula'), 'Nome': find('nome'), 'Localização': location, 'Saldo': balance}
+    columns = {
+        'Matrícula': find('matricula'), 'Nome': find('nome'), 'Função': find('funcao') or find('cargo'),
+        'Localização': location, 'Saldo': balance,
+    }
 
     records = select_columns(
         rows,

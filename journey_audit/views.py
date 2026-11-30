@@ -195,5 +195,8 @@ def employee_comparison_api(request):
         ids = [int(value) for value in request.GET.getlist('competencies')]
     except ValueError:
         return JsonResponse({'detail': 'Competência inválida.'}, status=400)
+    types = request.GET.getlist('types')
+    if not set(types) <= set(dict(Occurrence.TYPES)):
+        return JsonResponse({'detail': 'Tipo de ocorrência inválido.'}, status=400)
 
-    return JsonResponse({'employees': employee_comparison(ids, indicator)})
+    return JsonResponse({'employees': employee_comparison(ids, indicator, types)})
