@@ -21,10 +21,6 @@
       const remainder = sum % 11;
       if (Number(number[length]) !== (remainder < 2 ? 0 : 11 - remainder)) return 'CNPJ inválido.';
     }
-    const ie = String(entry.ie || '').trim();
-    if (ie && !/^[0-9]+$/.test(ie) && ie.toLowerCase() !== 'isento') {
-      return 'Inscrição estadual inválida. Informe apenas números ou “isento”.';
-    }
     if (!Object.hasOwn(labels, entry.type)) return 'Selecione um tipo de cadastro válido.';
     return null;
   }
@@ -37,7 +33,7 @@
     body.replaceChildren();
     entries.forEach((entry, index) => {
       const row = document.createElement('tr');
-      [entry.cnpj, entry.ie || 'Não informada', labels[entry.type] || entry.type].forEach(value => {
+      [entry.cnpj, labels[entry.type] || entry.type].forEach(value => {
         const cell = document.createElement('td');
         cell.textContent = value;
         row.appendChild(cell);
@@ -71,13 +67,12 @@
     event.preventDefault();
     if (submitting) return;
     error.hidden = true;
-    const entry = {cnpj: form.elements.cnpj.value.trim(), ie: form.elements.ie.value.trim(), type: form.elements.type.value};
+    const entry = {cnpj: form.elements.cnpj.value.trim(), type: form.elements.type.value};
     const message = validationError(entry);
     if (message) {
       showError(message);
       return;
     }
-    if (entry.ie.toLowerCase() === 'isento') entry.ie = 'isento';
     if (entries.some(item => digits(item.cnpj) === digits(entry.cnpj))) {
       error.textContent = 'Esse CNPJ já está na lista de cadastros.';
       error.hidden = false;
@@ -85,7 +80,6 @@
     }
     entries.push(entry);
     form.elements.cnpj.value = '';
-    form.elements.ie.value = '';
     render();
     form.elements.cnpj.focus();
   });
@@ -104,7 +98,7 @@
       }
       seen.add(digits(entry.cnpj));
     }
-    if (form.elements.cnpj.value.trim() || form.elements.ie.value.trim()) {
+    if (form.elements.cnpj.value.trim()) {
       event.preventDefault();
       error.textContent = 'Adicione o cadastro preenchido à lista ou limpe os campos antes de cadastrar todos.';
       error.hidden = false;

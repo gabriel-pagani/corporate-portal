@@ -16,7 +16,7 @@ from django.http import HttpResponse
 from django.utils import timezone
 from django.utils.html import format_html, format_html_join
 from .models import (
-    CostCenter, User, Group, Sector, Dashboard, GroupDashboards, TonerLocation, TonerRequest, TonerRequestItem,
+    ContributorCnae, CostCenter, User, Group, Sector, Dashboard, GroupDashboards, TonerLocation, TonerRequest, TonerRequestItem,
     Notification, LoginAttempt, LoginFailure, LoginLog, TwoFactorDevice,
 )
 from .utils.permissions_report import permissions_report_pdf, user_permissions_report
@@ -180,6 +180,13 @@ class CostCenterAdmin(VersionAdmin, UnaccentSearchAdmin):
     list_display = ('code', 'name', 'is_active',)
     search_fields = ('code', 'name__unaccent',)
     list_filter = ('is_active',)
+
+
+@admin.register(ContributorCnae)
+class ContributorCnaeAdmin(VersionAdmin, UnaccentSearchAdmin):
+    list_display = ('code', 'description', 'counts')
+    search_fields = ('code', 'description__unaccent')
+    list_filter = ('counts',)
 
 
 @admin.register(Dashboard)

@@ -414,7 +414,7 @@ def customers_vendors_api(request):
 @require_http_methods(['GET', 'POST'])
 @track_access(ServiceAccess.CUSTOMERS_VENDORS)
 def customers_vendors_view(request):
-    entry = {'cnpj': '', 'ie': '', 'type': 'c'}
+    entry = {'cnpj': '', 'type': 'c'}
     data = None
     pending = []
     batch_error = None
@@ -431,7 +431,7 @@ def customers_vendors_view(request):
                 for index, item in enumerate(entries, start=1):
                     try:
                         if not isinstance(item, dict):
-                            raise ValueError('Cada cadastro deve informar CNPJ, inscrição estadual e tipo.')
+                            raise ValueError('Cada cadastro deve informar CNPJ e tipo.')
                         normalized = sanitize_entry(item)
                         if normalized['cnpj'] in seen:
                             raise ValueError('Esse CNPJ está duplicado na lista!')

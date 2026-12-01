@@ -1,3 +1,4 @@
+import re
 import requests
 from django.conf import settings
 from app.utils.customer_vendor.formatter import (
@@ -12,7 +13,7 @@ from app.utils.customer_vendor.formatter import (
 )
 
 
-def cnpj_lookup(codcfo: str, cnpj: str, ie: str = "") -> dict:
+def cnpj_lookup(codcfo: str, cnpj: str) -> dict:
     if not settings.QIVE_API_ID or not settings.QIVE_API_KEY:
         raise RuntimeError('Credenciais da Qive não configuradas.')
 
@@ -35,6 +36,11 @@ def cnpj_lookup(codcfo: str, cnpj: str, ie: str = "") -> dict:
     if (isinstance(resp, dict) and resp.get("status") == "ERROR") or data.get("status") == "ERROR":
         raise RuntimeError(resp.get("message"))
 
+    # Sem o CNAE não dá para decidir o contributor; melhor falhar que cadastrar errado
+    if "atividade_principal" not in data:
+        raise RuntimeError('A Qive não retornou o CNAE do CNPJ.')
+    activities = (data.get("atividade_principal") or []) + (data.get("atividades_secundarias") or [])
+
     return {
         "status": data.get("situacao", ""),
         "code": codcfo,
@@ -42,7 +48,6 @@ def cnpj_lookup(codcfo: str, cnpj: str, ie: str = "") -> dict:
         "name": format_name(data.get("nome", "")),
         "type": 1 if codcfo.upper().startswith('C') else (2 if codcfo.upper().startswith('F') else 3),  # 1 = Cliente | 2 = Fornecedor | 3 = Ambos
         "mainNIF": data.get("cnpj", cnpj).strip(),
-        "stateRegister": ie if ie and "isento" not in ie.lower() else "",
         "zipCode": format_zipcode(data.get("cep", "")),
         "streetType": format_street(data.get("logradouro", ""))[0],
         "streetName": format_street(data.get("logradouro", ""))[1],
@@ -54,5 +59,5 @@ def cnpj_lookup(codcfo: str, cnpj: str, ie: str = "") -> dict:
         "cityInternalId": format_municipality(data.get("municipio", ""), data.get("uf", "")),
         "phoneNumber": format_phone(data.get("telefone", "")),
         "email": data.get("email", "").lower().strip(),
-        "contributor": 2 if ie and "isento" in ie.lower() else (1 if ie else 0),  # 0 = Não contribuinte | 1 = Contribuinte | 2 = Isento
+        "cnaes": [re.sub(r"\D", "", activity.get("code") or "") for activity in activities],
     }

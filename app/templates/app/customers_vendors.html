@@ -22,10 +22,6 @@
                 <input id="cnpj" name="cnpj" type="text" value="{{ entry.cnpj }}" placeholder="00.000.000/0000-00" required>
             </div>
             <div class="field">
-                <label for="ie">Inscrição estadual</label>
-                <input id="ie" name="ie" type="text" value="{{ entry.ie }}" placeholder="Número ou isento" aria-describedby="ie-hint">
-            </div>
-            <div class="field">
                 <label for="type">Tipo de cadastro</label>
                 <select id="type" name="type" required>
                     <option value="c" {% if entry.type == 'c' %}selected{% endif %}>Cliente</option>
@@ -33,9 +29,9 @@
                     <option value="a" {% if entry.type == 'a' %}selected{% endif %}>Cliente e fornecedor</option>
                 </select>
             </div>
+            <button type="submit" class="button primary" id="add-button">Adicionar à lista</button>
             <p id="queue-error" class="form-error field-wide" role="alert" hidden></p>
             {% if batch_error %}<p class="form-error field-wide" role="alert">{{ batch_error }}</p>{% endif %}
-            <button type="submit" class="button primary" id="add-button">Adicionar à lista</button>
         </form>
     </section>
     <section class="card">
@@ -43,7 +39,7 @@
         <p id="empty-queue">Nenhum CNPJ adicionado.</p>
         <div class="table-wrapper">
             <table id="pending-table" hidden>
-                <thead><tr><th>CNPJ</th><th>Inscrição estadual</th><th>Tipo</th><th></th></tr></thead>
+                <thead><tr><th>CNPJ</th><th>Tipo</th><th></th></tr></thead>
                 <tbody id="pending-entries"></tbody>
             </table>
         </div>

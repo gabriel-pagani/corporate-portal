@@ -1,6 +1,8 @@
 import re
 from app.utils.customer_vendor.connection import execute_query
+from app.models import ContributorCnae
 from app.utils.customer_vendor.qive import cnpj_lookup
+from app.utils.customer_vendor.receitaws import ccc_lookup, contributor, state_registration
 from app.utils.customer_vendor.rm import create_new_customer_vendor
 from app.utils.customer_vendor.validator import is_valid_cnpj
 
@@ -30,9 +32,6 @@ def sanitize_entry(entry: dict) -> dict:
     raw_cnpj = str(entry.get('cnpj') or '').strip()
     cnpj = re.sub(r"\D", "", raw_cnpj)
 
-    raw_ie = str(entry.get('ie') or '').strip()
-    ie = 'isento' if raw_ie.lower() == 'isento' else raw_ie
-
     type_ = str(entry.get('type') or '').strip().lower()
 
     if not cnpj:
@@ -41,16 +40,13 @@ def sanitize_entry(entry: dict) -> dict:
     if not re.fullmatch(r'(?:[0-9]{14}|[0-9]{2}\.[0-9]{3}\.[0-9]{3}/[0-9]{4}-[0-9]{2})', raw_cnpj) or not is_valid_cnpj(cnpj):
         raise ValueError('Cnpj inválido!')
 
-    if ie and ie != 'isento' and not re.fullmatch(r'[0-9]+', ie):
-        raise ValueError('Inscrição estadual inválida!')
-
     if type_ not in TYPE_LABELS:
         raise ValueError('Campo "type" deve ser "c" (cliente), "f" (fornecedor) ou "a" (ambos).')
 
-    return {'cnpj': cnpj, 'ie': ie, 'type': type_}
+    return {'cnpj': cnpj, 'type': type_}
 
 
-def register_customer_vendor(cnpj: str, ie: str, type_: str) -> dict:
+def register_customer_vendor(cnpj: str, type_: str) -> dict:
     """Cadastra um único CNPJ nas coligadas. Retorna o resultado da operação."""
     formatted_cnpj = format_cnpj(cnpj)
     label = TYPE_LABELS[type_]
@@ -70,10 +66,16 @@ def register_customer_vendor(cnpj: str, ie: str, type_: str) -> dict:
     codes = execute_query(NEXT_CODE_QUERY)
     codcfo = codes[0][0] if type_ == 'f' else (codes[0][1] if type_ == 'c' else codes[0][2])
 
-    data = cnpj_lookup(codcfo=codcfo, cnpj=cnpj, ie=ie)
+    data = cnpj_lookup(codcfo=codcfo, cnpj=cnpj)
 
     if data['status'].upper() != 'ATIVA':
         raise RuntimeError('CNPJ com situação irregular')
+
+    # Consultado só depois da situação, para não gastar cota da ReceitaWS com CNPJ irregular
+    registration = state_registration(ccc_lookup(cnpj), data['stateCode'])
+    has_cnae = ContributorCnae.covers(data['cnaes'])
+    data['stateRegister'] = registration['ie'] if registration else ''
+    data['contributor'] = contributor(registration, has_cnae)
 
     for company_id in COMPANY_IDS:
         create_new_customer_vendor(
@@ -124,7 +126,7 @@ def register_customers_vendors(entries: list) -> dict:
             results.append({
                 'cnpj': None,
                 'status': 'error',
-                'message': 'Cada item deve ser um objeto com "cnpj", "ie" e "type".',
+                'message': 'Cada item deve ser um objeto com "cnpj" e "type".',
             })
             continue
 
@@ -149,7 +151,7 @@ def register_customers_vendors(entries: list) -> dict:
         seen.add(item['cnpj'])
 
         try:
-            results.append(register_customer_vendor(item['cnpj'], item['ie'], item['type']))
+            results.append(register_customer_vendor(item['cnpj'], item['type']))
         except Exception as e:
             results.append({
                 'cnpj': format_cnpj(item['cnpj']),
