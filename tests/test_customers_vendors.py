@@ -460,3 +460,34 @@ def test_deactivate_customer_vendor_only_changes_the_situation(rm_session):
     deactivate_customer_vendor(companyId='1', code='C00001')
     assert rm_session.put.call_args.args[0] == 'http://rm/api/fin/v1/CustomerVendor/1|C00001'
     assert rm_session.put.call_args.kwargs['json'] == {**current, 'registerSituation': 0}
+
+
+def _entries(count):
+    # O limite é conferido antes da validação, então o CNPJ não precisa ser válido
+    return [{'cnpj': str(index), 'type': 'c'} for index in range(count)]
+
+
+@pytest.mark.django_db
+def test_api_rejects_more_than_ten_cnpjs(client, settings):
+    settings.API_TOKEN = 'token'
+    url = reverse('app:customers-vendors-api')
+    data = {'summary': {'total': 10, 'created': 10, 'updated': 0, 'deactivated': 0, 'errors': 0}, 'results': []}
+    with patch('app.views.register_customers_vendors', return_value=data) as register:
+        too_many = client.post(url, json.dumps(_entries(11)), content_type='application/json', HTTP_X_API_KEY='token')
+        register.assert_not_called()
+        ok = client.post(url, json.dumps(_entries(10)), content_type='application/json', HTTP_X_API_KEY='token')
+    assert too_many.status_code == 400
+    assert too_many.json()['detail'] == 'Envie no máximo 10 CNPJs por requisição.'
+    assert ok.status_code == 200
+    register.assert_called_once()
+
+
+@pytest.mark.django_db
+def test_screen_rejects_more_than_ten_cnpjs_and_keeps_the_list(client, operator):
+    entries = _entries(11)
+    with patch('app.views.register_customers_vendors') as register:
+        response = client.post(reverse('app:customers-vendors'), {'customers_vendors': json.dumps(entries)})
+    register.assert_not_called()
+    assert response.context['batch_error'] == 'Cadastre no máximo 10 CNPJs por vez.'
+    assert response.context['pending'] == entries
+    assert b'data-max-entries="10"' in response.content

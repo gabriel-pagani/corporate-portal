@@ -16,7 +16,7 @@ from app.utils.services import (
     CARD_DEFAULT_HEIGHT, CARD_MAX_HEIGHT, CARD_MIN_HEIGHT, SYSTEM_SERVICES, TICKETS_URL, ranked_services, save_layout, track_access,
 )
 from app.utils.customer_vendor.auth import api_token_required
-from app.utils.customer_vendor.registration import register_customers_vendors, sanitize_entry
+from app.utils.customer_vendor.registration import MAX_ENTRIES, register_customers_vendors, sanitize_entry
 from app.utils.toners.stock import (
     serialize_toner, serialize_movement, serialize_request_item, register_movement, request_toners,
     toners_queryset, has_movements,
@@ -400,6 +400,9 @@ def customers_vendors_api(request):
     if not entries:
         return JsonResponse({'detail': 'Body vazio.'}, status=400)
 
+    if len(entries) > MAX_ENTRIES:
+        return JsonResponse({'detail': f'Envie no máximo {MAX_ENTRIES} CNPJs por requisição.'}, status=400)
+
     data = register_customers_vendors(entries)
 
     status = 207 if data['summary']['errors'] and data['summary']['errors'] < data['summary']['total'] else (
@@ -426,6 +429,9 @@ def customers_vendors_view(request):
                 entries = None
             if not isinstance(entries, list) or not entries:
                 batch_error = 'Adicione pelo menos um CNPJ à lista de cadastros.'
+            elif len(entries) > MAX_ENTRIES:
+                batch_error = f'Cadastre no máximo {MAX_ENTRIES} CNPJs por vez.'
+                pending = [item for item in entries if isinstance(item, dict)]
             else:
                 seen = set()
                 for index, item in enumerate(entries, start=1):
@@ -452,6 +458,7 @@ def customers_vendors_view(request):
         'registration': data,
         'pending': pending,
         'batch_error': batch_error,
+        'max_entries': MAX_ENTRIES,
     })
 
 

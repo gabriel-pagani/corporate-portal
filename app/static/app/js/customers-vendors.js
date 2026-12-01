@@ -5,6 +5,7 @@
   const error = document.getElementById('queue-error');
   const labels = {c: 'Cliente', f: 'Fornecedor', a: 'Cliente e fornecedor'};
   const digits = value => String(value || '').replace(/\D/g, '');
+  const maxEntries = Number(form.dataset.maxEntries);
   let submitting = false;
   function validationError(entry) {
     const cnpj = String(entry.cnpj || '').trim();
@@ -71,6 +72,10 @@
     const message = validationError(entry);
     if (message) {
       showError(message);
+      return;
+    }
+    if (entries.length >= maxEntries) {
+      showError(`A lista aceita no máximo ${maxEntries} CNPJs. Cadastre estes antes de adicionar outros.`);
       return;
     }
     if (entries.some(item => digits(item.cnpj) === digits(entry.cnpj))) {

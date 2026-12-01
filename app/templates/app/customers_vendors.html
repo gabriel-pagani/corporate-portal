@@ -16,7 +16,7 @@
     </div>
     <section class="card">
         <h2>Novo cadastro</h2>
-        <form class="form-grid" id="registration-form">
+        <form class="form-grid" id="registration-form" data-max-entries="{{ max_entries }}">
             <div class="field">
                 <label for="cnpj">CNPJ</label>
                 <input id="cnpj" name="cnpj" type="text" value="{{ entry.cnpj }}" placeholder="00.000.000/0000-00" required>

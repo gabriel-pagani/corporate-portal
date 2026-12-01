@@ -9,6 +9,9 @@ from app.utils.customer_vendor.validator import is_valid_cnpj
 
 COMPANY_IDS = ('1', '5', '6')
 
+# Cada CNPJ leva alguns segundos (Qive, ReceitaWS, RM) e o nginx desiste da requisição em 60 s
+MAX_ENTRIES = 10
+
 TYPE_LABELS = {
     'c': 'cliente',
     'f': 'fornecedor',
