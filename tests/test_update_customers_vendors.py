@@ -1,0 +1,102 @@
+import csv
+from unittest.mock import Mock, patch
+
+import pytest
+import requests
+from django.core.management import CommandError, call_command
+
+COMMAND = 'app.management.commands.update_customers_vendors'
+# Dois CNPJs válidos, um repetido em outro formato, um CPF e um CNPJ com dígito errado
+ROWS = [
+    ('04.252.011/0001-10', 'F00002'),
+    ('11.222.333/0001-81', 'C00001'),
+    ('11222333000181', 'A00009'),
+    ('123.456.789-09', 'C00003'),
+    ('11.222.333/0001-80', 'C00004'),
+]
+
+
+def ok(cnpj, type_, days):
+    return {'cnpj': cnpj, 'status': 'updated', 'message': 'ok', 'codcfo': 'X'}
+
+
+def run(tmp_path, register=ok, rows=ROWS, **options):
+    report = tmp_path / 'resultado.csv'
+    with patch(f'{COMMAND}.execute_query', return_value=rows), \
+            patch(f'{COMMAND}.register_customer_vendor', side_effect=register) as mock, \
+            patch(f'{COMMAND}.time.sleep'):
+        try:
+            call_command('update_customers_vendors', report=str(report), **options)
+        finally:
+            lines = list(csv.DictReader(report.open(encoding='utf-8'))) if report.exists() else []
+    return mock, lines
+
+
+def test_processes_each_valid_cnpj_once_with_the_type_of_its_code(tmp_path):
+    mock, lines = run(tmp_path)
+    assert [c.args for c in mock.call_args_list] == [('04252011000110', 'f', 30), ('11222333000181', 'c', 30)]
+    assert [(line['cnpj'], line['status'], line['codcfo']) for line in lines] == [
+        ('04252011000110', 'updated', 'X'), ('11222333000181', 'updated', 'X'),
+    ]
+
+
+def test_limit_takes_the_next_pending_cnpjs(tmp_path):
+    mock, _ = run(tmp_path, limit=1)
+    assert mock.call_count == 1
+    mock, lines = run(tmp_path, limit=1)
+    assert [c.args[0] for c in mock.call_args_list] == ['11222333000181']
+    assert len(lines) == 2
+
+
+@pytest.mark.parametrize('limit', [0, 51])
+def test_limit_must_be_between_1_and_50(tmp_path, limit):
+    with pytest.raises(CommandError, match='1 a 50'):
+        run(tmp_path, limit=limit)
+
+
+def test_resumes_skipping_done_and_retrying_errors(tmp_path):
+    def first(cnpj, type_, days):
+        if cnpj == '04252011000110':
+            raise RuntimeError('CNPJ com situação irregular')
+        return {'cnpj': '11.222.333/0001-81', 'status': 'deactivated', 'message': 'inativado', 'codcfo': 'C00001'}
+
+    _, lines = run(tmp_path, register=first)
+    assert [(line['cnpj'], line['status']) for line in lines] == [
+        ('04.252.011/0001-10', 'error'), ('11.222.333/0001-81', 'deactivated'),
+    ]
+    assert 'irregular' in lines[0]['mensagem']
+    mock, _ = run(tmp_path)
+    assert [c.args[0] for c in mock.call_args_list] == ['04252011000110']
+
+
+@pytest.mark.parametrize('status_code', [402, 429])
+def test_quota_or_rate_limit_stops_without_writing_that_cnpj(tmp_path, status_code):
+    def quota(cnpj, type_, days):
+        if cnpj == '11222333000181':
+            raise requests.HTTPError(f'{status_code} Error', response=Mock(status_code=status_code))
+        return ok(cnpj, type_, days)
+
+    with pytest.raises(CommandError, match='11.222.333/0001-81'):
+        run(tmp_path, register=quota)
+    _, lines = run(tmp_path, register=quota, rows=[])
+    assert [line['cnpj'] for line in lines] == ['04252011000110']
+
+
+def test_other_http_errors_become_error_lines(tmp_path):
+    def broken(cnpj, type_, days):
+        raise requests.HTTPError('500 Error', response=Mock(status_code=500))
+
+    _, lines = run(tmp_path, register=broken)
+    assert [line['status'] for line in lines] == ['error', 'error']
+
+
+def test_days_reaches_the_ccc_lookup(tmp_path):
+    mock, _ = run(tmp_path, days=365, limit=1)
+    assert mock.call_args.args[2] == 365
+    from app.utils.customer_vendor.receitaws import ccc_lookup
+    with patch('app.utils.customer_vendor.receitaws.settings') as settings, \
+            patch('app.utils.customer_vendor.receitaws.requests.get') as get:
+        settings.RECEITAWS_TOKEN = 'token'
+        get.return_value.json.return_value = {'status': 'OK', 'registros': []}
+        ccc_lookup('11222333000181', 365)
+    assert get.call_args.args[0].endswith('/days/365')

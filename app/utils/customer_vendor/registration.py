@@ -2,7 +2,7 @@ import re
 from app.utils.customer_vendor.connection import execute_query
 from app.models import ContributorCnae
 from app.utils.customer_vendor.qive import cnpj_lookup
-from app.utils.customer_vendor.receitaws import ccc_lookup, contributor, state_registration
+from app.utils.customer_vendor.receitaws import MAX_DAYS, ccc_lookup, contributor, state_registration
 from app.utils.customer_vendor.rm import create_new_customer_vendor, deactivate_customer_vendor, update_customer_vendor
 from app.utils.customer_vendor.validator import is_valid_cnpj
 
@@ -77,7 +77,7 @@ def company_codes(existing: dict, type_: str) -> dict:
     return codes
 
 
-def register_customer_vendor(cnpj: str, type_: str) -> dict:
+def register_customer_vendor(cnpj: str, type_: str, days: int = MAX_DAYS) -> dict:
     """Cadastra o CNPJ nas coligadas, ou atualiza onde ele já existe. Retorna o resultado da operação."""
     formatted_cnpj = format_cnpj(cnpj)
     label = TYPE_LABELS[type_]
@@ -109,7 +109,7 @@ def register_customer_vendor(cnpj: str, type_: str) -> dict:
         raise RuntimeError('CNPJ com situação irregular')
 
     # Consultado só depois da situação, para não gastar cota da ReceitaWS com CNPJ irregular
-    registration = state_registration(ccc_lookup(cnpj), data['stateCode'])
+    registration = state_registration(ccc_lookup(cnpj, days), data['stateCode'])
     has_cnae = ContributorCnae.covers(data['cnaes'])
     data['stateRegister'] = registration['ie'] if registration else ''
     data['contributor'] = contributor(registration, has_cnae)

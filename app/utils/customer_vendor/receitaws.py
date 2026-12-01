@@ -7,14 +7,14 @@ MAX_DAYS = 30
 NOT_CONTRIBUTOR, CONTRIBUTOR, EXEMPT = 0, 1, 2
 
 
-def ccc_lookup(cnpj: str) -> list:
+def ccc_lookup(cnpj: str, days: int = MAX_DAYS) -> list:
     """Inscrições estaduais do CNPJ (só dígitos) no Cadastro Centralizado de Contribuinte."""
     if not settings.RECEITAWS_TOKEN:
         raise RuntimeError('Token da ReceitaWS não configurado.')
 
     # A API responde 504 depois de 50 s quando a fonte não resolve
     r = requests.get(
-        f"https://receitaws.com.br/v1/ccc/{cnpj}/days/{MAX_DAYS}",
+        f"https://receitaws.com.br/v1/ccc/{cnpj}/days/{days}",
         headers={"Authorization": f"Bearer {settings.RECEITAWS_TOKEN}"},
         timeout=60,
     )

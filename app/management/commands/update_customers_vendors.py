@@ -1,0 +1,92 @@
+import csv
+import re
+import time
+from pathlib import Path
+
+import requests
+from django.core.management.base import BaseCommand, CommandError
+from django.utils import timezone
+
+from app.utils.customer_vendor.connection import execute_query
+from app.utils.customer_vendor.receitaws import MAX_DAYS
+from app.utils.customer_vendor.registration import format_cnpj, register_customer_vendor
+from app.utils.customer_vendor.validator import is_valid_cnpj
+
+PILOT_MAX = 50
+# A ReceitaWS aceita 20 consultas por minuto; a Qive (600/min) não limita
+SECONDS_PER_CNPJ = 60 / 20
+DONE = {'created', 'updated', 'deactivated'}
+FIELDS = ['data', 'cnpj', 'status', 'codcfo', 'mensagem']
+
+
+class Command(BaseCommand):
+    help = 'Passa os CNPJs da FCFO (coligadas 1, 5 e 6) pelo cadastro do portal, retomando de onde parou.'
+
+    def add_arguments(self, parser):
+        parser.add_argument('--limit', type=int, help=f'Piloto: processa só os N próximos CNPJs (1 a {PILOT_MAX}).')
+        parser.add_argument('--days', type=int, default=MAX_DAYS, help='Defasagem aceita no CCC da ReceitaWS.')
+        parser.add_argument('--report', default='/app/media_root/atualizacao_clientes_fornecedores.csv',
+                            help='CSV com o resultado de cada CNPJ; também guarda o progresso.')
+
+    def handle(self, *args, limit=None, days=MAX_DAYS, report='', **options):
+        if limit is not None and not 1 <= limit <= PILOT_MAX:
+            raise CommandError(f'O --limit vai de 1 a {PILOT_MAX}.')
+
+        report = Path(report)
+        done = set()
+        if report.exists():
+            with report.open(encoding='utf-8', newline='') as file:
+                done = {re.sub(r'\D', '', row['cnpj']) for row in csv.DictReader(file) if row['status'] in DONE}
+
+        pending = [(cnpj, type_) for cnpj, type_ in self.base() if cnpj not in done]
+        if limit:
+            pending = pending[:limit]
+        self.stdout.write(f'{len(done)} já feitos, {len(pending)} nesta rodada.')
+
+        new_file = not report.exists()
+        counts = {}
+        with report.open('a', encoding='utf-8', newline='') as file:
+            writer = csv.DictWriter(file, fieldnames=FIELDS)
+            if new_file:
+                writer.writeheader()
+            for index, (cnpj, type_) in enumerate(pending, start=1):
+                started = time.monotonic()
+                try:
+                    result = register_customer_vendor(cnpj, type_, days)
+                except requests.HTTPError as error:
+                    if error.response is not None and error.response.status_code in (402, 429):
+                        raise CommandError(
+                            f'Parado em {format_cnpj(cnpj)}: cota ou limite esgotado ({error}). '
+                            'Rode de novo quando renovar; o progresso está salvo.'
+                        )
+                    result = {'cnpj': format_cnpj(cnpj), 'status': 'error', 'message': str(error)}
+                except Exception as error:
+                    result = {'cnpj': format_cnpj(cnpj), 'status': 'error', 'message': str(error)}
+
+                writer.writerow({
+                    'data': timezone.localtime().isoformat(timespec='seconds'),
+                    'cnpj': result['cnpj'],
+                    'status': result['status'],
+                    'codcfo': result.get('codcfo', ''),
+                    'mensagem': result['message'],
+                })
+                file.flush()
+                counts[result['status']] = counts.get(result['status'], 0) + 1
+                self.stdout.write(f'{index}/{len(pending)} {result["cnpj"]} {result["status"]}')
+                time.sleep(max(0, SECONDS_PER_CNPJ - (time.monotonic() - started)))
+
+        self.stdout.write(f'Fim da rodada: {counts or "nada a fazer"}. Resultado em {report}.')
+
+    @staticmethod
+    def base():
+        """CNPJs distintos da FCFO, com o tipo tirado do código que já têm. CPFs ficam de fora."""
+        rows = execute_query(
+            "SELECT CGCCFO, MIN(CODCFO) FROM FCFO WHERE CODCOLIGADA IN (1,5,6) GROUP BY CGCCFO ORDER BY CGCCFO"
+        )
+        seen = set()
+        for document, code in rows:
+            cnpj = re.sub(r'\D', '', document or '')
+            if cnpj in seen or not is_valid_cnpj(cnpj):
+                continue
+            seen.add(cnpj)
+            yield cnpj, {'C': 'c', 'F': 'f'}.get((code or '').strip()[:1].upper(), 'a')
