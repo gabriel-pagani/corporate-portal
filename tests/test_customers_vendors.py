@@ -418,7 +418,12 @@ def test_create_customer_vendor_sends_the_fixed_fields(rm_session):
 def _register_with_status(status, existing):
     """Cadastro com a situação da Receita trocada; devolve o resultado e os mocks do RM e da ReceitaWS."""
     from app.utils.customer_vendor.registration import register_customers_vendors
-    with patch('app.utils.customer_vendor.registration.execute_query', side_effect=[existing, NEW_CODES, []]),             patch('app.utils.customer_vendor.registration.cnpj_lookup', return_value={**QIVE_DATA, 'status': status}),             patch('app.utils.customer_vendor.registration.ccc_lookup', side_effect=SP_ACTIVE) as ccc,             patch('app.utils.customer_vendor.registration.create_new_customer_vendor') as create,             patch('app.utils.customer_vendor.registration.update_customer_vendor') as update,             patch('app.utils.customer_vendor.registration.deactivate_customer_vendor') as deactivate:
+    with patch('app.utils.customer_vendor.registration.execute_query', side_effect=[existing, NEW_CODES, []]), \
+            patch('app.utils.customer_vendor.registration.cnpj_lookup', return_value={**QIVE_DATA, 'status': status}), \
+            patch('app.utils.customer_vendor.registration.ccc_lookup', side_effect=SP_ACTIVE) as ccc, \
+            patch('app.utils.customer_vendor.registration.create_new_customer_vendor') as create, \
+            patch('app.utils.customer_vendor.registration.update_customer_vendor') as update, \
+            patch('app.utils.customer_vendor.registration.deactivate_customer_vendor') as deactivate:
         result = register_customers_vendors([{'cnpj': '11.222.333/0001-81', 'type': 'c'}])
     return result, {'ccc': ccc, 'create': create, 'update': update, 'deactivate': deactivate}
 
