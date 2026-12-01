@@ -11,7 +11,8 @@
 .registration-result { padding: 14px; border-radius: 4px; overflow-wrap: anywhere; }
 .registration-result p { margin-top: 6px; }
 .result-created { background: #d4edda; color: #155724; }
-.result-skipped { background: #fff3cd; color: #765b08; }
+.result-updated { background: #d4edda; color: #155724; }
+.result-deactivated { background: #fff3cd; color: #765b08; }
 .result-error { background: #fcebeb; color: #a32d2d; }
 @media (max-width: 560px) {
   #registration-form { grid-template-columns: 1fr; }

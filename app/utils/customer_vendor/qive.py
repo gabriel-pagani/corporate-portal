@@ -13,7 +13,7 @@ from app.utils.customer_vendor.formatter import (
 )
 
 
-def cnpj_lookup(codcfo: str, cnpj: str) -> dict:
+def cnpj_lookup(cnpj: str) -> dict:
     if not settings.QIVE_API_ID or not settings.QIVE_API_KEY:
         raise RuntimeError('Credenciais da Qive não configuradas.')
 
@@ -43,10 +43,8 @@ def cnpj_lookup(codcfo: str, cnpj: str) -> dict:
 
     return {
         "status": data.get("situacao", ""),
-        "code": codcfo,
         "shortName": suffix_remover(format_name(data.get("fantasia", ""))) if data.get("fantasia") else suffix_remover(format_name(data.get("nome", ""))),
         "name": format_name(data.get("nome", "")),
-        "type": 1 if codcfo.upper().startswith('C') else (2 if codcfo.upper().startswith('F') else 3),  # 1 = Cliente | 2 = Fornecedor | 3 = Ambos
         "mainNIF": data.get("cnpj", cnpj).strip(),
         "zipCode": format_zipcode(data.get("cep", "")),
         "streetType": format_street(data.get("logradouro", ""))[0],

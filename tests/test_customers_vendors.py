@@ -34,11 +34,11 @@ def test_registration_requires_login_and_permission(client):
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize('status', ['created', 'skipped', 'error'])
+@pytest.mark.parametrize('status', ['created', 'updated', 'deactivated', 'error'])
 def test_registration_shows_service_message(client, operator, status):
     entry = {'cnpj': '11.222.333/0001-81', 'type': 'a'}
     data = {
-        'summary': {'total': 1, 'created': 0, 'skipped': 0, 'errors': 0},
+        'summary': {'total': 1, 'created': 0, 'updated': 0, 'deactivated': 0, 'errors': 0},
         'results': [{'cnpj': entry['cnpj'], 'status': status, 'message': 'Mensagem do cadastro <teste>'}],
     }
     with patch('app.views.register_customers_vendors', return_value=data) as register:
@@ -76,7 +76,7 @@ def test_batch_registration_preserves_failed_entries(client, operator):
         {'cnpj': '04.252.011/0001-10', 'type': 'f'},
     ]
     data = {
-        'summary': {'total': 2, 'created': 1, 'skipped': 0, 'errors': 1},
+        'summary': {'total': 2, 'created': 1, 'updated': 0, 'errors': 1},
         'results': [
             {'status': 'created', 'message': 'Primeiro cadastrado'},
             {'status': 'error', 'message': 'Segundo com erro'},
@@ -191,7 +191,7 @@ def test_cnpj_lookup_returns_main_and_secondary_cnaes(settings):
     }}
     with patch('app.utils.customer_vendor.qive.requests.get', return_value=_response(payload=payload)), \
             patch('app.utils.customer_vendor.qive.format_municipality', return_value=1):
-        assert cnpj_lookup('F00001', '11222333000181')['cnaes'] == ['4120400', '4744099']
+        assert cnpj_lookup('11222333000181')['cnaes'] == ['4120400', '4744099']
 
 
 def test_cnpj_lookup_without_cnae_is_an_error(settings):
@@ -200,7 +200,7 @@ def test_cnpj_lookup_without_cnae_is_an_error(settings):
     with patch('app.utils.customer_vendor.qive.requests.get',
                return_value=_response(payload={'data': {'situacao': 'ATIVA'}})):
         with pytest.raises(RuntimeError, match='CNAE'):
-            cnpj_lookup('F00001', '11222333000181')
+            cnpj_lookup('11222333000181')
 
 
 @pytest.mark.django_db
@@ -232,22 +232,28 @@ def test_contributor_cnae_covers_with_the_most_specific_code(listed, cnaes, expe
 
 
 QIVE_DATA = {
-    'status': 'ATIVA', 'code': 'F00001', 'shortName': 'Empresa', 'name': 'Empresa Ltda', 'type': 2,
+    'status': 'ATIVA', 'shortName': 'Empresa', 'name': 'Empresa Ltda',
     'mainNIF': '11.222.333/0001-81', 'zipCode': '01001000', 'streetType': 'R', 'streetName': 'Um',
     'number': '1', 'complement': '', 'districtType': 'B', 'district': 'Centro', 'stateCode': 'SP',
     'cityInternalId': 1, 'phoneNumber': '', 'email': '', 'cnaes': ['1111111', '4120400'],
 }
 
 
-def _register(registros):
+NEW_CODES = [('F00001', 'C00001', 'A00001')]
+
+
+def _register(registros, queries=None, type_='f', with_update=False):
+    """Roda o cadastro com o RM simulado; `queries` são as respostas do execute_query, em ordem."""
     from app.utils.customer_vendor.registration import register_customers_vendors
     with patch('app.utils.customer_vendor.registration.execute_query',
-               side_effect=[[], [('F00001', 'C00001', 'A00001')], []]), \
+               side_effect=queries or [[], NEW_CODES, []]) as query, \
             patch('app.utils.customer_vendor.registration.cnpj_lookup', return_value=dict(QIVE_DATA)), \
             patch('app.utils.customer_vendor.registration.ccc_lookup', side_effect=registros), \
-            patch('app.utils.customer_vendor.registration.create_new_customer_vendor') as create:
-        result = register_customers_vendors([{'cnpj': '11.222.333/0001-81', 'type': 'f'}])
-    return result, create
+            patch('app.utils.customer_vendor.registration.create_new_customer_vendor') as create, \
+            patch('app.utils.customer_vendor.registration.update_customer_vendor') as update:
+        result = register_customers_vendors([{'cnpj': '11.222.333/0001-81', 'type': type_}])
+    assert not query.side_effect or not list(query.side_effect), 'sobrou resposta do execute_query'
+    return (result, create, update) if with_update else (result, create)
 
 
 @pytest.mark.django_db
@@ -280,7 +286,177 @@ def test_registration_ignores_cnae_that_does_not_count():
 
 @pytest.mark.django_db
 def test_registration_fails_when_receitaws_fails():
-    result, create = _register(RuntimeError('Token da ReceitaWS não configurado.'))
+    # Falha antes de reservar código: só a consulta de existência roda
+    result, create = _register(RuntimeError('Token da ReceitaWS não configurado.'), queries=[[]])
     assert result['results'][0]['status'] == 'error'
     assert 'ReceitaWS' in result['results'][0]['message']
     create.assert_not_called()
+
+
+SP_ACTIVE = [[{'uf': 'SP', 'ie': '222', 'situacao_ie': 'Habilitado'}]]
+
+
+def _saved(mock):
+    return [(c.kwargs['companyId'], c.kwargs['code'], c.kwargs.get('type')) for c in mock.call_args_list]
+
+
+@pytest.mark.django_db
+def test_registration_creates_new_cnpj_with_the_same_next_code_everywhere():
+    result, create, update = _register(SP_ACTIVE, type_='c', with_update=True)
+    assert result['results'][0]['status'] == 'created'
+    assert result['summary']['created'] == 1
+    assert _saved(create) == [('1', 'C00001', 1), ('5', 'C00001', 1), ('6', 'C00001', 1)]
+    update.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_registration_updates_cnpj_registered_in_every_company():
+    existing = [(1, 'C00010'), (5, 'C00010'), (6, 'C00010')]
+    result, create, update = _register(SP_ACTIVE, queries=[existing, []], with_update=True)
+    assert result['results'][0]['status'] == 'updated'
+    assert result['results'][0]['codcfo'] == 'C00010'
+    assert result['summary']['updated'] == 1
+    assert _saved(update) == [('1', 'C00010', None), ('5', 'C00010', None), ('6', 'C00010', None)]
+    assert update.call_args.kwargs['stateRegister'] == '222'
+    create.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_registration_creates_missing_companies_with_the_existing_code_when_free():
+    result, create, update = _register(SP_ACTIVE, queries=[[(1, 'C00010')], [], [], []], with_update=True)
+    assert result['results'][0]['status'] == 'updated'
+    assert _saved(update) == [('1', 'C00010', None)]
+    assert _saved(create) == [('5', 'C00010', 1), ('6', 'C00010', 1)]
+
+
+@pytest.mark.django_db
+def test_registration_uses_next_code_where_the_existing_code_belongs_to_another_cnpj():
+    queries = [[(1, 'C00010 ')], [(1,)], [('F00099', 'C00099', 'A00099')], [], []]
+    result, create, _ = _register(SP_ACTIVE, queries=queries, type_='c', with_update=True)
+    assert _saved(create) == [('5', 'C00099', 1), ('6', 'C00010', 1)]
+    assert result['results'][0]['codcfo'] == 'C00010, C00099'
+
+
+@pytest.mark.django_db
+def test_registration_keeps_each_company_code():
+    queries = [[(1, 'C00010'), (5, 'A00007')], [], []]
+    result, create, update = _register(SP_ACTIVE, queries=queries, type_='f', with_update=True)
+    assert _saved(update) == [('1', 'C00010', None), ('5', 'A00007', None)]
+    assert _saved(create) == [('6', 'C00010', 1)]
+    assert 'C00010, A00007' in result['results'][0]['message']
+
+
+LOOKUP_FIELDS = {
+    'shortName': 'Empresa', 'name': 'Empresa Ltda', 'mainNIF': '11.222.333/0001-81', 'stateRegister': '222',
+    'zipCode': '01001000', 'streetType': 'R', 'streetName': 'Um', 'number': '1', 'districtType': 'B',
+    'district': 'Centro', 'stateCode': 'SP', 'cityInternalId': '10', 'phoneNumber': '', 'email': '',
+    'contributor': 1,
+}
+
+
+@pytest.fixture
+def rm_session(settings):
+    settings.RM_API_ROOT_URL, settings.RM_USER, settings.RM_PASSWORD = 'http://rm/', 'u', 'p'
+    session = Mock()
+    session.post.return_value = session.put.return_value = _response()
+    with patch('app.utils.customer_vendor.rm.requests.Session', return_value=session):
+        yield session
+
+
+def test_update_customer_vendor_only_changes_the_updatable_fields(rm_session):
+    from app.utils.customer_vendor.rm import update_customer_vendor
+    current = {
+        'companyId': '1', 'code': 'C00001', 'companyInternalId': '1|C00001', 'type': 1, 'entityType': 'F',
+        'registerSituation': 0, 'fuelOperationType': 1, 'complementaryFields': {'codcoligada': 1, 'x': 'y'},
+        'name': 'Antigo', 'stateRegister': '111', 'contributor': 0,
+        'listOfContacts': [{'contactInformationName': 'Fulano'}],
+        'address': {
+            'complement': 'Sala 1', 'country': {'countryInternalId': '2', 'countryDescription': 'Argentina'},
+            'state': {'stateCode': 'RJ'}, 'city': {'cityInternalId': '9', 'cityDescription': 'Antiga'},
+            'communicationInformation': {'phoneNumber': '1', 'dedicadedFax': 0, 'contactName': 'Fulano'},
+        },
+    }
+    rm_session.get.return_value = _response(payload=current)
+    update_customer_vendor(companyId='1', code='C00001', **LOOKUP_FIELDS)
+
+    url = 'http://rm/api/fin/v1/CustomerVendor/1|C00001'
+    assert rm_session.get.call_args.args[0] == url
+    assert rm_session.put.call_args.args[0] == url
+    sent = rm_session.put.call_args.kwargs['json']
+    # Os dados da consulta prevalecem, mesmo vazios
+    assert (sent['name'], sent['stateRegister'], sent['contributor']) == ('Empresa Ltda', '222', 1)
+    assert sent['address']['communicationInformation'] == {
+        'phoneNumber': '', 'dedicadedFax': 0, 'contactName': 'Fulano', 'email': '',
+    }
+    # País, UF e cidade trocados inteiros, sem sobrar a descrição antiga
+    assert sent['address']['city'] == {'cityInternalId': '10'}
+    assert sent['address']['state'] == {'stateCode': 'SP'}
+    assert sent['address']['country'] == {'countryInternalId': '1', 'countryDescription': 'Brasil'}
+    assert sent['entityType'] == 'J'
+    # Nada além disso muda nem aparece
+    lookup_keys = {'entityType', 'shortName', 'name', 'mainNIF', 'stateRegister', 'address', 'contributor'}
+    assert {k: v for k, v in sent.items() if k not in lookup_keys} == {
+        k: v for k, v in current.items() if k not in lookup_keys
+    }
+    assert set(sent) == set(current) | lookup_keys
+    assert sent['address']['complement'] == 'Sala 1'
+    rm_session.post.assert_not_called()
+
+
+def test_create_customer_vendor_sends_the_fixed_fields(rm_session):
+    from app.utils.customer_vendor.rm import create_new_customer_vendor
+    create_new_customer_vendor(companyId='5', code='F00002', type=2, **LOOKUP_FIELDS)
+    assert rm_session.post.call_args.args[0] == 'http://rm/api/fin/v1/CustomerVendor'
+    sent = rm_session.post.call_args.kwargs['json']
+    assert (sent['companyInternalId'], sent['type'], sent['registerSituation']) == ('5|F00002', 2, 1)
+    assert sent['complementaryFields'] == {'codcoligada': 5, 'codcfo': 'F00002'}
+    assert sent['address']['country'] == {'countryInternalId': '1', 'countryDescription': 'Brasil'}
+    assert sent['address']['state'] == {'stateCode': 'SP'}
+    assert (sent['entityType'], sent['stateRegister']) == ('J', '222')
+
+
+def _register_with_status(status, existing):
+    """Cadastro com a situação da Receita trocada; devolve o resultado e os mocks do RM e da ReceitaWS."""
+    from app.utils.customer_vendor.registration import register_customers_vendors
+    with patch('app.utils.customer_vendor.registration.execute_query', side_effect=[existing, NEW_CODES, []]),             patch('app.utils.customer_vendor.registration.cnpj_lookup', return_value={**QIVE_DATA, 'status': status}),             patch('app.utils.customer_vendor.registration.ccc_lookup', side_effect=SP_ACTIVE) as ccc,             patch('app.utils.customer_vendor.registration.create_new_customer_vendor') as create,             patch('app.utils.customer_vendor.registration.update_customer_vendor') as update,             patch('app.utils.customer_vendor.registration.deactivate_customer_vendor') as deactivate:
+        result = register_customers_vendors([{'cnpj': '11.222.333/0001-81', 'type': 'c'}])
+    return result, {'ccc': ccc, 'create': create, 'update': update, 'deactivate': deactivate}
+
+
+@pytest.mark.django_db
+def test_registration_deactivates_existing_cnpj_that_is_closed():
+    result, mocks = _register_with_status('Baixada', [(1, 'C00010'), (5, 'A00007')])
+    assert result['results'][0]['status'] == 'deactivated'
+    assert result['results'][0]['codcfo'] == 'C00010, A00007'
+    assert result['summary']['deactivated'] == 1
+    assert [(c.kwargs['companyId'], c.kwargs['code']) for c in mocks['deactivate'].call_args_list] == [
+        ('1', 'C00010'), ('5', 'A00007'),
+    ]
+    # Só inativa: não consulta a ReceitaWS, não atualiza e não cria na coligada que falta
+    for name in ('ccc', 'create', 'update'):
+        mocks[name].assert_not_called()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize('status, existing', [
+    ('BAIXADA', []),
+    ('SUSPENSA', [(1, 'C00010')]),
+    ('INAPTA', [(1, 'C00010')]),
+    ('NULA', [(1, 'C00010')]),
+])
+def test_registration_errors_on_other_irregular_situations(status, existing):
+    result, mocks = _register_with_status(status, existing)
+    assert result['results'][0]['status'] == 'error'
+    assert 'situação irregular' in result['results'][0]['message']
+    for mock in mocks.values():
+        mock.assert_not_called()
+
+
+def test_deactivate_customer_vendor_only_changes_the_situation(rm_session):
+    from app.utils.customer_vendor.rm import deactivate_customer_vendor
+    current = {'companyId': '1', 'code': 'C00001', 'registerSituation': 1, 'name': 'Empresa',
+               'address': {'city': {'cityInternalId': '9'}}, 'listOfContacts': [{'contactInformationName': 'Fulano'}]}
+    rm_session.get.return_value = _response(payload=current)
+    deactivate_customer_vendor(companyId='1', code='C00001')
+    assert rm_session.put.call_args.args[0] == 'http://rm/api/fin/v1/CustomerVendor/1|C00001'
+    assert rm_session.put.call_args.kwargs['json'] == {**current, 'registerSituation': 0}

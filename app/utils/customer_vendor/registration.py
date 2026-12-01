@@ -3,7 +3,7 @@ from app.utils.customer_vendor.connection import execute_query
 from app.models import ContributorCnae
 from app.utils.customer_vendor.qive import cnpj_lookup
 from app.utils.customer_vendor.receitaws import ccc_lookup, contributor, state_registration
-from app.utils.customer_vendor.rm import create_new_customer_vendor
+from app.utils.customer_vendor.rm import create_new_customer_vendor, deactivate_customer_vendor, update_customer_vendor
 from app.utils.customer_vendor.validator import is_valid_cnpj
 
 
@@ -46,29 +46,63 @@ def sanitize_entry(entry: dict) -> dict:
     return {'cnpj': cnpj, 'type': type_}
 
 
+def customer_vendor_type(code: str) -> int:
+    # 1 = Cliente | 2 = Fornecedor | 3 = Ambos, pelo prefixo do CODCFO; só vale para o cadastro novo
+    return {'C': 1, 'F': 2}.get(code[:1].upper(), 3)
+
+
+def next_code(type_: str) -> str:
+    cod_for, cod_cli, cod_clifor = execute_query(NEXT_CODE_QUERY)[0]
+    return {'f': cod_for, 'c': cod_cli, 'a': cod_clifor}[type_]
+
+
+def company_codes(existing: dict, type_: str) -> dict:
+    """CODCFO de cada coligada: o que ela já tem; senão o do CNPJ em outra coligada, se estiver livre; senão o próximo."""
+    preferred = next((existing[company_id] for company_id in COMPANY_IDS if company_id in existing), None)
+    new_code = None
+    codes = {}
+    for company_id in COMPANY_IDS:
+        if company_id in existing:
+            codes[company_id] = existing[company_id]
+        elif preferred and not execute_query(
+            "SELECT 1 FROM FCFO WHERE CODCOLIGADA = ? AND CODCFO = ?", (company_id, preferred),
+        ):
+            codes[company_id] = preferred
+        else:
+            new_code = new_code or next_code(type_)
+            codes[company_id] = new_code
+    return codes
+
+
 def register_customer_vendor(cnpj: str, type_: str) -> dict:
-    """Cadastra um único CNPJ nas coligadas. Retorna o resultado da operação."""
+    """Cadastra o CNPJ nas coligadas, ou atualiza onde ele já existe. Retorna o resultado da operação."""
     formatted_cnpj = format_cnpj(cnpj)
     label = TYPE_LABELS[type_]
 
-    existing = execute_query(
-        "SELECT TOP 1 CODCFO FROM FCFO WHERE CODCOLIGADA IN (1,5,6) AND CGCCFO = ?",
-        (formatted_cnpj,),
-    )
-    if existing:
+    existing = {
+        str(company_id): code.strip()
+        for company_id, code in execute_query(
+            "SELECT CODCOLIGADA, CODCFO FROM FCFO WHERE CODCOLIGADA IN (1,5,6) AND CGCCFO = ?",
+            (formatted_cnpj,),
+        )
+    }
+
+    data = cnpj_lookup(cnpj=cnpj)
+    status = data['status'].upper()
+
+    # Baixada é definitiva: o cadastro existente só é inativado, sem gastar consulta da ReceitaWS
+    if status == 'BAIXADA' and existing:
+        for company_id, code in existing.items():
+            deactivate_customer_vendor(companyId=company_id, code=code)
+        codcfo = ', '.join(dict.fromkeys(existing.values()))
         return {
             'cnpj': formatted_cnpj,
-            'status': 'skipped',
-            'message': f'O {label} {formatted_cnpj} já está cadastrado! CODCFO: {existing[0][0]}',
-            'codcfo': existing[0][0],
+            'status': 'deactivated',
+            'message': f'O cadastro {formatted_cnpj} foi inativado porque o CNPJ está baixado na Receita! CODCFO: {codcfo}',
+            'codcfo': codcfo,
         }
 
-    codes = execute_query(NEXT_CODE_QUERY)
-    codcfo = codes[0][0] if type_ == 'f' else (codes[0][1] if type_ == 'c' else codes[0][2])
-
-    data = cnpj_lookup(codcfo=codcfo, cnpj=cnpj)
-
-    if data['status'].upper() != 'ATIVA':
+    if status != 'ATIVA':
         raise RuntimeError('CNPJ com situação irregular')
 
     # Consultado só depois da situação, para não gastar cota da ReceitaWS com CNPJ irregular
@@ -77,27 +111,17 @@ def register_customer_vendor(cnpj: str, type_: str) -> dict:
     data['stateRegister'] = registration['ie'] if registration else ''
     data['contributor'] = contributor(registration, has_cnae)
 
-    for company_id in COMPANY_IDS:
-        create_new_customer_vendor(
-            companyId=company_id,
-            code=data['code'],
-            shortName=data['shortName'],
-            name=data['name'],
-            type=data['type'],
-            mainNIF=data['mainNIF'],
-            stateRegister=data['stateRegister'],
-            zipCode=data['zipCode'],
-            streetType=data['streetType'],
-            streetName=data['streetName'],
-            number=data['number'],
-            districtType=data['districtType'],
-            district=data['district'],
-            stateCode=data['stateCode'],
-            cityInternalId=data['cityInternalId'],
-            phoneNumber=data['phoneNumber'],
-            email=data['email'],
-            contributor=data['contributor'],
-        )
+    fields = {key: data[key] for key in (
+        'shortName', 'name', 'mainNIF', 'stateRegister', 'zipCode', 'streetType', 'streetName', 'number',
+        'districtType', 'district', 'stateCode', 'cityInternalId', 'phoneNumber', 'email', 'contributor',
+    )}
+    codes = company_codes(existing, type_)
+
+    for company_id, code in codes.items():
+        if company_id in existing:
+            update_customer_vendor(companyId=company_id, code=code, **fields)
+        else:
+            create_new_customer_vendor(companyId=company_id, code=code, type=customer_vendor_type(code), **fields)
 
     execute_query(
         "UPDATE FCFO SET CONTRIBUINTE = ?, COMPLEMENTO = ? WHERE CODCOLIGADA IN (1,5,6) AND CGCCFO = ?",
@@ -108,6 +132,14 @@ def register_customer_vendor(cnpj: str, type_: str) -> dict:
         ),
     )
 
+    codcfo = ', '.join(dict.fromkeys(codes.values()))
+    if existing:
+        return {
+            'cnpj': formatted_cnpj,
+            'status': 'updated',
+            'message': f'O cadastro {formatted_cnpj} foi atualizado! CODCFO: {codcfo}',
+            'codcfo': codcfo,
+        }
     return {
         'cnpj': formatted_cnpj,
         'status': 'created',
@@ -162,7 +194,8 @@ def register_customers_vendors(entries: list) -> dict:
     summary = {
         'total': len(results),
         'created': sum(1 for r in results if r['status'] == 'created'),
-        'skipped': sum(1 for r in results if r['status'] == 'skipped'),
+        'updated': sum(1 for r in results if r['status'] == 'updated'),
+        'deactivated': sum(1 for r in results if r['status'] == 'deactivated'),
         'errors': sum(1 for r in results if r['status'] == 'error'),
     }
 
