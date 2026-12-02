@@ -39,6 +39,9 @@ def cnpj_lookup(cnpj: str) -> dict:
     # Sem o CNAE não dá para decidir o contributor; melhor falhar que cadastrar errado
     if "atividade_principal" not in data:
         raise RuntimeError('A Qive não retornou o CNAE do CNPJ.')
+    # A natureza que não contabiliza vence o CNAE: sem ela o contributor também sairia errado
+    if not data.get("natureza_juridica"):
+        raise RuntimeError('A Qive não retornou a natureza jurídica do CNPJ.')
     activities = (data.get("atividade_principal") or []) + (data.get("atividades_secundarias") or [])
 
     return {
@@ -57,5 +60,7 @@ def cnpj_lookup(cnpj: str) -> dict:
         "cityInternalId": format_municipality(data.get("municipio", ""), data.get("uf", "")),
         "phoneNumber": format_phone(data.get("telefone", "")),
         "email": data.get("email", "").lower().strip(),
+        # "206-2 - Sociedade Empresária Limitada" -> "2062"
+        "legalNature": re.sub(r"\D", "", data["natureza_juridica"].split(" - ")[0]),
         "cnaes": [re.sub(r"\D", "", activity.get("code") or "") for activity in activities],
     }

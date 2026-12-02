@@ -8,7 +8,7 @@ from django.core.exceptions import ValidationError
 from django.test import Client
 from django.urls import reverse
 
-from app.models import ContributorCnae, User
+from app.models import ContributorCnae, ContributorLegalNature, User
 
 
 @pytest.fixture
@@ -186,12 +186,24 @@ def test_cnpj_lookup_returns_main_and_secondary_cnaes(settings):
     settings.QIVE_API_ID = settings.QIVE_API_KEY = 'x'
     payload = {'data': {
         'situacao': 'ATIVA', 'nome': 'EMPRESA LTDA', 'uf': 'SP',
+        'natureza_juridica': '206-2 - Sociedade Empresária Limitada',
         'atividade_principal': [{'code': '41.20-4-00', 'text': 'Construção'}],
         'atividades_secundarias': [{'code': '47.44-0-99', 'text': 'Comércio'}],
     }}
     with patch('app.utils.customer_vendor.qive.requests.get', return_value=_response(payload=payload)), \
             patch('app.utils.customer_vendor.qive.format_municipality', return_value=1):
-        assert cnpj_lookup('11222333000181')['cnaes'] == ['4120400', '4744099']
+        data = cnpj_lookup('11222333000181')
+    assert data['cnaes'] == ['4120400', '4744099']
+    assert data['legalNature'] == '2062'
+
+
+def test_cnpj_lookup_without_legal_nature_is_an_error(settings):
+    from app.utils.customer_vendor.qive import cnpj_lookup
+    settings.QIVE_API_ID = settings.QIVE_API_KEY = 'x'
+    payload = {'data': {'situacao': 'ATIVA', 'atividade_principal': [{'code': '41.20-4-00'}]}}
+    with patch('app.utils.customer_vendor.qive.requests.get', return_value=_response(payload=payload)):
+        with pytest.raises(RuntimeError, match='natureza jurídica'):
+            cnpj_lookup('11222333000181')
 
 
 def test_cnpj_lookup_without_cnae_is_an_error(settings):
@@ -231,11 +243,37 @@ def test_contributor_cnae_covers_with_the_most_specific_code(listed, cnaes, expe
     assert ContributorCnae.covers(cnaes) is expected
 
 
+@pytest.mark.django_db
+def test_contributor_legal_nature_clean_keeps_only_digits():
+    for code, digits in [('206-2', '2062'), ('2', '2'), ('20', '20'), ('206', '206')]:
+        nature = ContributorLegalNature(code=code)
+        nature.full_clean()
+        assert nature.code == digits
+    for code in ('', '206-22'):
+        with pytest.raises(ValidationError):
+            ContributorLegalNature(code=code).full_clean()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize('listed, nature, expected', [
+    ([('2', True), ('3', False)], '3069', '3'),
+    ([('2', True), ('2135', False)], '2135', '2135'),
+    ([('2', True), ('2135', False)], '2062', '2'),
+    ([('2', True)], '1015', None),
+])
+def test_contributor_legal_nature_matches_the_most_specific_code(listed, nature, expected):
+    for code, counts in listed:
+        ContributorLegalNature.objects.create(code=code, counts=counts)
+    match = ContributorLegalNature.match(nature)
+    assert (match.code if match else None) == expected
+
+
 QIVE_DATA = {
     'status': 'ATIVA', 'shortName': 'Empresa', 'name': 'Empresa Ltda',
     'mainNIF': '11.222.333/0001-81', 'zipCode': '01001000', 'streetType': 'R', 'streetName': 'Um',
     'number': '1', 'complement': '', 'districtType': 'B', 'district': 'Centro', 'stateCode': 'SP',
     'cityInternalId': 1, 'phoneNumber': '', 'email': '', 'cnaes': ['1111111', '4120400'],
+    'legalNature': '2062',
 }
 
 
@@ -304,6 +342,26 @@ def test_registration_sends_inactive_state_registration_as_not_contributor():
     _, create = _register([[{'uf': 'SP', 'ie': '222', 'situacao_ie': 'Não Habilitado'}]])
     assert create.call_args.kwargs['stateRegister'] == '222'
     assert create.call_args.kwargs['contributor'] == 0
+
+
+@pytest.mark.django_db
+def test_registration_legal_nature_that_does_not_count_beats_the_cnae():
+    ContributorCnae.objects.create(code='4120400', counts=True)
+    ContributorLegalNature.objects.create(code='2', counts=False)
+    _, create = _register(SP_ACTIVE)
+    assert create.call_args.kwargs['stateRegister'] == '222'
+    assert create.call_args.kwargs['contributor'] == 0
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize('listed', [[('2', True)], [('3', False)]])
+def test_registration_lets_the_cnae_decide_when_the_legal_nature_allows(listed):
+    # Natureza que contabiliza, ou sem cadastro para ela: a regra do CNAE segue igual
+    ContributorCnae.objects.create(code='4120400', counts=True)
+    for code, counts in listed:
+        ContributorLegalNature.objects.create(code=code, counts=counts)
+    _, create = _register(SP_ACTIVE)
+    assert create.call_args.kwargs['contributor'] == 1
 
 
 @pytest.mark.django_db
@@ -489,7 +547,7 @@ def test_registration_logs_each_step(caplog):
     assert titles == [
         'Cadastros na FCFO (coligada: CODCFO)', 'Qive (cnpj_lookup)', 'Situação na Receita: ATIVA',
         'ReceitaWS (ccc_lookup)', 'IE da UF SP (state_registration)', 'CNAEs (ContributorCnae.covers)',
-        'Contribuinte (contributor)', 'Campos para o RM', 'CODCFO por coligada (company_codes)', 'FCFO atualizada',
+        'Natureza jurídica (ContributorLegalNature.match)', 'Contribuinte (contributor)', 'Campos para o RM', 'CODCFO por coligada (company_codes)', 'FCFO atualizada',
     ]
     assert '"41": true' in caplog.text
     assert '1 - Contribuinte' in caplog.text

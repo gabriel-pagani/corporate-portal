@@ -2,9 +2,9 @@ import re
 from collections import Counter
 from app.utils.customer_vendor.connection import execute_query
 from app.utils.customer_vendor.logs import log_step
-from app.models import ContributorCnae
+from app.models import ContributorCnae, ContributorLegalNature
 from app.utils.customer_vendor.qive import cnpj_lookup
-from app.utils.customer_vendor.receitaws import MAX_DAYS, ccc_lookup, contributor, state_registration
+from app.utils.customer_vendor.receitaws import MAX_DAYS, NOT_CONTRIBUTOR, ccc_lookup, contributor, state_registration
 from app.utils.customer_vendor.rm import create_new_customer_vendor, deactivate_customer_vendor, update_customer_vendor
 from app.utils.customer_vendor.validator import is_valid_cnpj
 
@@ -133,8 +133,14 @@ def register_customer_vendor(cnpj: str, type_: str, days: int = MAX_DAYS) -> dic
     log_step('CNAEs (ContributorCnae.covers)', {
         'cnaes_do_cnpj': data['cnaes'], 'cadastrados_que_casam': matched, 'covers': has_cnae,
     })
+    nature = ContributorLegalNature.match(data['legalNature'])
+    log_step('Natureza jurídica (ContributorLegalNature.match)', {
+        'natureza_do_cnpj': data['legalNature'],
+        'cadastro_que_casa': {nature.code: nature.counts} if nature else None,
+    })
     data['stateRegister'] = registration['ie'] if registration else ''
-    data['contributor'] = contributor(registration, has_cnae)
+    # A natureza que não contabiliza vence o CNAE; sem cadastro, ou contabilizando, o CNAE decide
+    data['contributor'] = NOT_CONTRIBUTOR if nature and not nature.counts else contributor(registration, has_cnae)
     log_step('Contribuinte (contributor)', f"{data['contributor']} - {CONTRIBUTOR_LABELS[data['contributor']]}")
 
     fields = {key: data[key] for key in (

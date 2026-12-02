@@ -139,6 +139,39 @@ class ContributorCnae(models.Model):
         verbose_name_plural = 'CNAEs de Contribuinte'
 
 
+class ContributorLegalNature(models.Model):
+    """Naturezas jurídicas que permitem o cliente/fornecedor ser contribuinte; a que não contabiliza vence o CNAE."""
+    # Cabe o código formatado (206-2); o clean guarda só os dígitos
+    code = models.CharField(
+        max_length=5,
+        unique=True,
+        error_messages={'unique': 'Esta natureza jurídica já está cadastrada.'},
+        help_text='Começo do código (2, 20, 206) ou o código inteiro (206-2). O código mais específico decide.',
+        verbose_name='Natureza jurídica',
+    )
+    description = models.CharField(max_length=255, blank=True, verbose_name='Descrição')
+    counts = models.BooleanField(default=False, verbose_name='Contabiliza?')
+
+    def clean(self):
+        self.code = re.sub(r'\D', '', self.code)
+        if not 1 <= len(self.code) <= 4:
+            raise ValidationError({'code': 'Informe de 1 a 4 dígitos da natureza jurídica.'})
+
+    @classmethod
+    def match(cls, nature: str):
+        """O cadastro mais específico que seja começo da natureza, ou None."""
+        prefixes = [nature[:size] for size in range(1, len(nature) + 1)]
+        return max(cls.objects.filter(code__in=prefixes), key=lambda item: len(item.code), default=None)
+
+    def __str__(self):
+        return f'{self.code} - {self.description}' if self.description else self.code
+
+    class Meta:
+        ordering = ['code']
+        verbose_name = 'Natureza Jurídica de Contribuinte'
+        verbose_name_plural = 'Naturezas Jurídicas de Contribuinte'
+
+
 class User(AbstractUser):
     email = models.EmailField(blank=True, null=True, verbose_name='Endereço de email')
     observations = models.TextField(blank=True, null=True, verbose_name='Observações')
