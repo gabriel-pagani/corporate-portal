@@ -257,6 +257,20 @@ def _register(registros, queries=None, type_='f', with_update=False):
 
 
 @pytest.mark.django_db
+def test_registration_fits_the_complement_in_the_fcfo_column():
+    from app.utils.customer_vendor.registration import register_customers_vendors
+    long = 'Andar T I Sl S101 A S1602       T Ii Sl C101 A C1602      Tiii Sl N101 A N1602'
+    with patch('app.utils.customer_vendor.registration.execute_query', side_effect=[[], NEW_CODES, []]) as query, \
+            patch('app.utils.customer_vendor.registration.cnpj_lookup', return_value={**QIVE_DATA, 'complement': long}), \
+            patch('app.utils.customer_vendor.registration.ccc_lookup', side_effect=SP_ACTIVE), \
+            patch('app.utils.customer_vendor.registration.create_new_customer_vendor'):
+        register_customers_vendors([{'cnpj': '11.222.333/0001-81', 'type': 'f'}])
+    # FCFO.COMPLEMENTO é varchar(60): os espaços repetidos saem e o resto é cortado
+    complement = query.call_args.args[1][1]
+    assert complement == 'Andar T I Sl S101 A S1602 T Ii Sl C101 A C1602 Tiii Sl N101 A N1602'[:60]
+
+
+@pytest.mark.django_db
 def test_registration_uses_state_registration_and_cnae_list():
     ContributorCnae.objects.create(code='4120400', counts=True)
     result, create = _register([[

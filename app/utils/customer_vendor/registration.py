@@ -146,7 +146,8 @@ def register_customer_vendor(cnpj: str, type_: str, days: int = MAX_DAYS) -> dic
         else:
             create_new_customer_vendor(companyId=company_id, code=code, type=customer_vendor_type(code), **fields)
 
-    complement = data['complement'] if data['complement'] else None
+    # FCFO.COMPLEMENTO é varchar(60); a Receita manda complementos maiores, com espaços repetidos
+    complement = ' '.join(data['complement'].split())[:60] or None
     execute_query(
         "UPDATE FCFO SET CONTRIBUINTE = ?, COMPLEMENTO = ? WHERE CODCOLIGADA IN (1,5,6) AND CGCCFO = ?",
         (data['contributor'], complement, formatted_cnpj),
