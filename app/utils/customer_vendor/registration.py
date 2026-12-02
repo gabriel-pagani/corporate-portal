@@ -56,7 +56,8 @@ def customer_vendor_type(code: str) -> int:
 
 def next_code(type_: str) -> str:
     cod_for, cod_cli, cod_clifor = execute_query(NEXT_CODE_QUERY)[0]
-    return {'f': cod_for, 'c': cod_cli, 'a': cod_clifor}[type_]
+    # A consulta devolve NULL para a série que ainda não tem nenhum código (hoje, a A)
+    return {'f': cod_for, 'c': cod_cli, 'a': cod_clifor}[type_] or f'{type_.upper()}00001'
 
 
 def company_codes(existing: dict, type_: str) -> dict:

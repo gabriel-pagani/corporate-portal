@@ -310,6 +310,14 @@ def test_registration_creates_new_cnpj_with_the_same_next_code_everywhere():
 
 
 @pytest.mark.django_db
+def test_registration_starts_a_series_without_codes_at_00001():
+    # A FCFO não tem nenhum código A: a consulta do próximo código devolve NULL para essa série
+    result, create = _register(SP_ACTIVE, queries=[[], [('F25131', 'C18268', None)], []], type_='a')
+    assert result['results'][0]['status'] == 'created'
+    assert _saved(create) == [('1', 'A00001', 3), ('5', 'A00001', 3), ('6', 'A00001', 3)]
+
+
+@pytest.mark.django_db
 def test_registration_updates_cnpj_registered_in_every_company():
     existing = [(1, 'C00010'), (5, 'C00010'), (6, 'C00010')]
     result, create, update = _register(SP_ACTIVE, queries=[existing, []], with_update=True)
