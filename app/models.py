@@ -140,7 +140,7 @@ class ContributorCnae(models.Model):
 
 
 class ContributorLegalNature(models.Model):
-    """Naturezas jurídicas que permitem o cliente/fornecedor ser contribuinte; a que não contabiliza vence o CNAE."""
+    """Naturezas jurídicas que permitem o cliente/fornecedor ser contribuinte; sem cadastro que contabilize, é não contribuinte."""
     # Cabe o código formatado (206-2); o clean guarda só os dígitos
     code = models.CharField(
         max_length=5,

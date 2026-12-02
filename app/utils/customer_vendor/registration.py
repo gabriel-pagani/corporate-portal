@@ -139,8 +139,8 @@ def register_customer_vendor(cnpj: str, type_: str, days: int = MAX_DAYS) -> dic
         'cadastro_que_casa': {nature.code: nature.counts} if nature else None,
     })
     data['stateRegister'] = registration['ie'] if registration else ''
-    # A natureza que não contabiliza vence o CNAE; sem cadastro, ou contabilizando, o CNAE decide
-    data['contributor'] = NOT_CONTRIBUTOR if nature and not nature.counts else contributor(registration, has_cnae)
+    # Só a natureza cadastrada que contabiliza deixa o CNAE decidir; sem cadastro ou desmarcada, vence o CNAE
+    data['contributor'] = contributor(registration, has_cnae) if nature and nature.counts else NOT_CONTRIBUTOR
     log_step('Contribuinte (contributor)', f"{data['contributor']} - {CONTRIBUTOR_LABELS[data['contributor']]}")
 
     fields = {key: data[key] for key in (

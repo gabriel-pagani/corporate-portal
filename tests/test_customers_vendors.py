@@ -326,6 +326,7 @@ def test_registration_fits_the_complement_in_the_fcfo_column():
 @pytest.mark.django_db
 def test_registration_uses_state_registration_and_cnae_list():
     ContributorCnae.objects.create(code='4120400', counts=True)
+    ContributorLegalNature.objects.create(code='2', counts=True)
     result, create = _register([[
         {'uf': 'RJ', 'ie': '111', 'situacao_ie': 'Habilitado'},
         {'uf': 'SP', 'ie': '222', 'situacao_ie': 'Habilitado'},
@@ -345,21 +346,21 @@ def test_registration_sends_inactive_state_registration_as_not_contributor():
 
 
 @pytest.mark.django_db
-def test_registration_legal_nature_that_does_not_count_beats_the_cnae():
+@pytest.mark.parametrize('listed', [[], [('3', False)], [('2', False)], [('2', True), ('206', False)]])
+def test_registration_legal_nature_without_a_record_that_counts_beats_the_cnae(listed):
+    # Natureza 2062: sem cadastro (só o 3) ou desmarcada é não contribuinte, mesmo com CNAE e IE ativa
     ContributorCnae.objects.create(code='4120400', counts=True)
-    ContributorLegalNature.objects.create(code='2', counts=False)
+    for code, counts in listed:
+        ContributorLegalNature.objects.create(code=code, counts=counts)
     _, create = _register(SP_ACTIVE)
     assert create.call_args.kwargs['stateRegister'] == '222'
     assert create.call_args.kwargs['contributor'] == 0
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize('listed', [[('2', True)], [('3', False)]])
-def test_registration_lets_the_cnae_decide_when_the_legal_nature_allows(listed):
-    # Natureza que contabiliza, ou sem cadastro para ela: a regra do CNAE segue igual
+def test_registration_lets_the_cnae_decide_when_the_legal_nature_counts():
     ContributorCnae.objects.create(code='4120400', counts=True)
-    for code, counts in listed:
-        ContributorLegalNature.objects.create(code=code, counts=counts)
+    ContributorLegalNature.objects.create(code='2', counts=True)
     _, create = _register(SP_ACTIVE)
     assert create.call_args.kwargs['contributor'] == 1
 
@@ -541,6 +542,7 @@ def test_rm_error_logs_the_response_body(rm_session, caplog):
 def test_registration_logs_each_step(caplog):
     import logging
     ContributorCnae.objects.create(code='41', counts=True)
+    ContributorLegalNature.objects.create(code='2', counts=True)
     caplog.set_level(logging.DEBUG, logger='app.customer_vendor')
     _register(SP_ACTIVE)
     titles = [record.args[0] for record in caplog.records if record.name == 'app.customer_vendor']
