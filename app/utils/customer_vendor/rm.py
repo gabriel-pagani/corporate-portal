@@ -85,6 +85,11 @@ def _updatable_fields(
     }
 
 
+def _log_response(resp):
+    # O raise_for_status não leva o corpo, que é onde o RM diz o motivo da recusa
+    log_step('RM respondeu', f'HTTP {resp.status_code}' + (f'\n{resp.text}' if resp.status_code >= 400 else ''))
+
+
 def create_new_customer_vendor(companyId: str, code: str, type: int, **lookup):
     payload = {
         "companyId": companyId,
@@ -102,7 +107,7 @@ def create_new_customer_vendor(companyId: str, code: str, type: int, **lookup):
 
     log_step(f'RM: POST na coligada {companyId} ({code})', payload)
     resp = _session().post(_url(), json=payload, timeout=30)
-    log_step('RM respondeu', f'HTTP {resp.status_code}')
+    _log_response(resp)
     resp.raise_for_status()
 
 
@@ -118,7 +123,7 @@ def _read_and_put(companyId: str, code: str, change):
     new = change(current)
     log_step(f'RM: PUT na coligada {companyId} ({code}), o que muda', lambda: changes(current, new))
     resp = session.put(url, json=new, timeout=30)
-    log_step('RM respondeu', f'HTTP {resp.status_code}')
+    _log_response(resp)
     resp.raise_for_status()
 
 

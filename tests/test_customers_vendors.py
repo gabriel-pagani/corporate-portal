@@ -450,6 +450,18 @@ def test_update_customer_vendor_logs_what_changes(rm_session, caplog):
     assert "address.city.cityDescription: 'Antiga' -> None" in caplog.text
 
 
+def test_rm_error_logs_the_response_body(rm_session, caplog):
+    import logging
+    from app.utils.customer_vendor.rm import update_customer_vendor
+    caplog.set_level(logging.DEBUG, logger='app.customer_vendor')
+    rm_session.get.return_value = _response(payload={'name': 'Antigo'})
+    rm_session.put.return_value = _response(400)
+    rm_session.put.return_value.text = '{"message": "Campo inválido"}'
+    with pytest.raises(requests.HTTPError):
+        update_customer_vendor(companyId='1', code='C00001', **LOOKUP_FIELDS)
+    assert 'HTTP 400' in caplog.text and 'Campo inválido' in caplog.text
+
+
 @pytest.mark.django_db
 def test_registration_logs_each_step(caplog):
     import logging
