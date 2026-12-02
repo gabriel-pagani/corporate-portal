@@ -214,3 +214,6 @@ certbot
 
 # database backups
 backups
+
+# notebooks de teste locais
+notebooks/
