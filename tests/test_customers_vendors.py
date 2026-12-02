@@ -423,6 +423,42 @@ def test_create_customer_vendor_sends_the_fixed_fields(rm_session):
     assert (sent['entityType'], sent['stateRegister']) == ('J', '222')
 
 
+def test_update_customer_vendor_logs_what_changes(rm_session, caplog):
+    import logging
+    from app.utils.customer_vendor.rm import update_customer_vendor
+    caplog.set_level(logging.DEBUG, logger='app.customer_vendor')
+    rm_session.get.return_value = _response(payload={
+        'name': 'Antigo', 'address': {'city': {'cityInternalId': '9', 'cityDescription': 'Antiga'}},
+    })
+    update_customer_vendor(companyId='1', code='C00001', **LOOKUP_FIELDS)
+    assert 'RM: PUT na coligada 1 (C00001)' in caplog.text
+    assert "name: 'Antigo' -> 'Empresa Ltda'" in caplog.text
+    assert "address.city.cityDescription: 'Antiga' -> None" in caplog.text
+
+
+@pytest.mark.django_db
+def test_registration_logs_each_step(caplog):
+    import logging
+    ContributorCnae.objects.create(code='41', counts=True)
+    caplog.set_level(logging.DEBUG, logger='app.customer_vendor')
+    _register(SP_ACTIVE)
+    titles = [record.args[0] for record in caplog.records if record.name == 'app.customer_vendor']
+    assert titles == [
+        'Cadastros na FCFO (coligada: CODCFO)', 'Qive (cnpj_lookup)', 'Situação na Receita: ATIVA',
+        'ReceitaWS (ccc_lookup)', 'IE da UF SP (state_registration)', 'CNAEs (ContributorCnae.covers)',
+        'Contribuinte (contributor)', 'Campos para o RM', 'CODCFO por coligada (company_codes)', 'FCFO atualizada',
+    ]
+    assert '"41": true' in caplog.text
+    assert '1 - Contribuinte' in caplog.text
+
+
+def test_log_step_does_nothing_while_the_log_is_off():
+    from app.utils.customer_vendor.logs import log_step
+    value = Mock()
+    log_step('etapa', value)
+    value.assert_not_called()
+
+
 def _register_with_status(status, existing):
     """Cadastro com a situação da Receita trocada; devolve o resultado e os mocks do RM e da ReceitaWS."""
     from app.utils.customer_vendor.registration import register_customers_vendors

@@ -1,5 +1,6 @@
 import re
 from app.utils.customer_vendor.connection import execute_query
+from app.utils.customer_vendor.logs import log_step
 from app.models import ContributorCnae
 from app.utils.customer_vendor.qive import cnpj_lookup
 from app.utils.customer_vendor.receitaws import MAX_DAYS, ccc_lookup, contributor, state_registration
@@ -11,6 +12,8 @@ COMPANY_IDS = ('1', '5', '6')
 
 # Cada CNPJ leva alguns segundos (Qive, ReceitaWS, RM) e o nginx desiste da requisição em 60 s
 MAX_ENTRIES = 10
+
+CONTRIBUTOR_LABELS = {0: 'Não contribuinte', 1: 'Contribuinte', 2: 'Isento'}
 
 TYPE_LABELS = {
     'c': 'cliente',
@@ -90,12 +93,15 @@ def register_customer_vendor(cnpj: str, type_: str, days: int = MAX_DAYS) -> dic
             (formatted_cnpj,),
         )
     }
+    log_step('Cadastros na FCFO (coligada: CODCFO)', existing or 'Nenhum: cadastro novo.')
 
     data = cnpj_lookup(cnpj=cnpj)
+    log_step('Qive (cnpj_lookup)', data)
     status = data['status'].upper()
 
     # Baixada é definitiva: o cadastro existente só é inativado, sem gastar consulta da ReceitaWS
     if status == 'BAIXADA' and existing:
+        log_step(f'Situação na Receita: {status}', 'Já existe no RM: só inativa.')
         for company_id, code in existing.items():
             deactivate_customer_vendor(companyId=company_id, code=code)
         codcfo = ', '.join(dict.fromkeys(existing.values()))
@@ -107,19 +113,32 @@ def register_customer_vendor(cnpj: str, type_: str, days: int = MAX_DAYS) -> dic
         }
 
     if status != 'ATIVA':
+        log_step(f'Situação na Receita: {status}', 'Irregular: para aqui.')
         raise RuntimeError('CNPJ com situação irregular')
+    log_step(f'Situação na Receita: {status}', 'Segue para a ReceitaWS.')
 
     # Consultado só depois da situação, para não gastar cota da ReceitaWS com CNPJ irregular
-    registration = state_registration(ccc_lookup(cnpj, days), data['stateCode'])
-    has_cnae = ContributorCnae.covers(data['cnaes'])
+    registrations = ccc_lookup(cnpj, days)
+    log_step('ReceitaWS (ccc_lookup)', registrations)
+    registration = state_registration(registrations, data['stateCode'])
+    log_step(f"IE da UF {data['stateCode']} (state_registration)", registration or 'Sem IE nessa UF.')
+
+    matched = ContributorCnae.matches(data['cnaes'])
+    has_cnae = ContributorCnae.covers(data['cnaes'], matched)
+    log_step('CNAEs (ContributorCnae.covers)', {
+        'cnaes_do_cnpj': data['cnaes'], 'cadastrados_que_casam': matched, 'covers': has_cnae,
+    })
     data['stateRegister'] = registration['ie'] if registration else ''
     data['contributor'] = contributor(registration, has_cnae)
+    log_step('Contribuinte (contributor)', f"{data['contributor']} - {CONTRIBUTOR_LABELS[data['contributor']]}")
 
     fields = {key: data[key] for key in (
         'shortName', 'name', 'mainNIF', 'stateRegister', 'zipCode', 'streetType', 'streetName', 'number',
         'districtType', 'district', 'stateCode', 'cityInternalId', 'phoneNumber', 'email', 'contributor',
     )}
+    log_step('Campos para o RM', fields)
     codes = company_codes(existing, type_)
+    log_step('CODCFO por coligada (company_codes)', codes)
 
     for company_id, code in codes.items():
         if company_id in existing:
@@ -127,14 +146,12 @@ def register_customer_vendor(cnpj: str, type_: str, days: int = MAX_DAYS) -> dic
         else:
             create_new_customer_vendor(companyId=company_id, code=code, type=customer_vendor_type(code), **fields)
 
+    complement = data['complement'] if data['complement'] else None
     execute_query(
         "UPDATE FCFO SET CONTRIBUINTE = ?, COMPLEMENTO = ? WHERE CODCOLIGADA IN (1,5,6) AND CGCCFO = ?",
-        (
-            data['contributor'],
-            data['complement'] if data['complement'] else None,
-            formatted_cnpj,
-        ),
+        (data['contributor'], complement, formatted_cnpj),
     )
+    log_step('FCFO atualizada', {'CONTRIBUINTE': data['contributor'], 'COMPLEMENTO': complement})
 
     codcfo = ', '.join(dict.fromkeys(codes.values()))
     if existing:

@@ -2,6 +2,8 @@ import requests
 from requests.auth import HTTPBasicAuth
 from django.conf import settings
 
+from app.utils.customer_vendor.logs import changes, log_step
+
 
 CUSTOMER_VENDOR_PATH = '/api/fin/v1/CustomerVendor'
 
@@ -98,7 +100,9 @@ def create_new_customer_vendor(companyId: str, code: str, type: int, **lookup):
         **_updatable_fields(**lookup),
     }
 
+    log_step(f'RM: POST na coligada {companyId} ({code})', payload)
     resp = _session().post(_url(), json=payload, timeout=30)
+    log_step('RM respondeu', f'HTTP {resp.status_code}')
     resp.raise_for_status()
 
 
@@ -110,7 +114,11 @@ def _read_and_put(companyId: str, code: str, change):
     resp = session.get(url, timeout=30)
     resp.raise_for_status()
 
-    resp = session.put(url, json=change(resp.json()), timeout=30)
+    current = resp.json()
+    new = change(current)
+    log_step(f'RM: PUT na coligada {companyId} ({code}), o que muda', lambda: changes(current, new))
+    resp = session.put(url, json=new, timeout=30)
+    log_step('RM respondeu', f'HTTP {resp.status_code}')
     resp.raise_for_status()
 
 

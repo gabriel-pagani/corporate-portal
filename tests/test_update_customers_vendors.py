@@ -100,3 +100,43 @@ def test_days_reaches_the_ccc_lookup(tmp_path):
         get.return_value.json.return_value = {'status': 'OK', 'registros': []}
         ccc_lookup('11222333000181', 365)
     assert get.call_args.args[0].endswith('/days/365')
+
+
+def test_writes_a_log_per_cnpj_with_each_step_and_the_error(tmp_path):
+    import logging
+    from app.utils.customer_vendor.logs import log_step, logger
+
+    def register(cnpj, type_, days):
+        log_step('Qive (cnpj_lookup)', {'status': 'ATIVA'})
+        if cnpj == '11222333000181':
+            raise RuntimeError('CNPJ com situação irregular')
+        return ok(cnpj, type_, days)
+
+    run(tmp_path, register=register)
+    logs = tmp_path / 'resultado'
+    ok_log = (logs / '04252011000110.log').read_text(encoding='utf-8')
+    error_log = (logs / '11222333000181.log').read_text(encoding='utf-8')
+    assert 'CNPJ 04.252.011/0001-10' in ok_log
+    assert 'Qive (cnpj_lookup)' in ok_log and '"status": "ATIVA"' in ok_log
+    assert 'Resultado' in ok_log and '"status": "updated"' in ok_log
+    assert 'Traceback' in error_log and 'situação irregular' in error_log
+    assert '"status": "error"' in error_log
+    # Fora do comando o log volta a ficar desligado
+    assert not logger.isEnabledFor(logging.DEBUG)
+
+
+def test_retry_rewrites_the_log_of_the_cnpj(tmp_path):
+    from app.utils.customer_vendor.logs import log_step
+
+    def first(cnpj, type_, days):
+        log_step('primeira tentativa')
+        raise RuntimeError('falhou')
+
+    def second(cnpj, type_, days):
+        log_step('segunda tentativa')
+        return ok(cnpj, type_, days)
+
+    run(tmp_path, register=first, limit=1)
+    run(tmp_path, register=second, limit=1)
+    text = (tmp_path / 'resultado' / '04252011000110.log').read_text(encoding='utf-8')
+    assert 'segunda tentativa' in text and 'primeira tentativa' not in text

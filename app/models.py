@@ -115,10 +115,15 @@ class ContributorCnae(models.Model):
             raise ValidationError({'code': 'Informe de 2 a 7 dígitos do CNAE (divisão, grupo, classe ou subclasse).'})
 
     @classmethod
-    def covers(cls, cnaes) -> bool:
-        """Algum dos CNAEs conta? Cada um segue o cadastro mais específico que seja começo dele."""
+    def matches(cls, cnaes) -> dict:
+        """Os códigos cadastrados que são começo de algum dos CNAEs, com o "Contabiliza?" de cada um."""
         prefixes = {cnae[:size] for cnae in cnaes for size in range(2, 8)}
-        counts = dict(cls.objects.filter(code__in=prefixes).values_list('code', 'counts'))
+        return dict(cls.objects.filter(code__in=prefixes).order_by('code').values_list('code', 'counts'))
+
+    @classmethod
+    def covers(cls, cnaes, counts=None) -> bool:
+        """Algum dos CNAEs conta? Cada um segue o cadastro mais específico que seja começo dele."""
+        counts = cls.matches(cnaes) if counts is None else counts
         for cnae in cnaes:
             best = max((code for code in counts if cnae.startswith(code)), key=len, default=None)
             if best is not None and counts[best]:

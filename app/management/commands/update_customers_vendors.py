@@ -1,4 +1,5 @@
 import csv
+import logging
 import re
 import time
 from pathlib import Path
@@ -8,6 +9,7 @@ from django.core.management.base import BaseCommand, CommandError
 from django.utils import timezone
 
 from app.utils.customer_vendor.connection import execute_query
+from app.utils.customer_vendor.logs import log_step, logger
 from app.utils.customer_vendor.receitaws import MAX_DAYS
 from app.utils.customer_vendor.registration import format_cnpj, register_customer_vendor
 from app.utils.customer_vendor.validator import is_valid_cnpj
@@ -26,7 +28,8 @@ class Command(BaseCommand):
         parser.add_argument('--limit', type=int, help=f'Piloto: processa só os N próximos CNPJs (1 a {PILOT_MAX}).')
         parser.add_argument('--days', type=int, default=MAX_DAYS, help='Defasagem aceita no CCC da ReceitaWS.')
         parser.add_argument('--report', default='/app/media_root/atualizacao_clientes_fornecedores.csv',
-                            help='CSV com o resultado de cada CNPJ; também guarda o progresso.')
+                            help='CSV com o resultado de cada CNPJ; também guarda o progresso. '
+                                 'O log de cada CNPJ vai para a pasta de mesmo nome.')
 
     def handle(self, *args, limit=None, days=MAX_DAYS, report='', **options):
         if limit is not None and not 1 <= limit <= PILOT_MAX:
@@ -43,6 +46,9 @@ class Command(BaseCommand):
             pending = pending[:limit]
         self.stdout.write(f'{len(done)} já feitos, {len(pending)} nesta rodada.')
 
+        logs = report.with_suffix('')
+        logs.mkdir(parents=True, exist_ok=True)
+
         new_file = not report.exists()
         counts = {}
         with report.open('a', encoding='utf-8', newline='') as file:
@@ -51,17 +57,7 @@ class Command(BaseCommand):
                 writer.writeheader()
             for index, (cnpj, type_) in enumerate(pending, start=1):
                 started = time.monotonic()
-                try:
-                    result = register_customer_vendor(cnpj, type_, days)
-                except requests.HTTPError as error:
-                    if error.response is not None and error.response.status_code in (402, 429):
-                        raise CommandError(
-                            f'Parado em {format_cnpj(cnpj)}: cota ou limite esgotado ({error}). '
-                            'Rode de novo quando renovar; o progresso está salvo.'
-                        )
-                    result = {'cnpj': format_cnpj(cnpj), 'status': 'error', 'message': str(error)}
-                except Exception as error:
-                    result = {'cnpj': format_cnpj(cnpj), 'status': 'error', 'message': str(error)}
+                result = self.register(cnpj, type_, days, logs / f'{cnpj}.log')
 
                 writer.writerow({
                     'data': timezone.localtime().isoformat(timespec='seconds'),
@@ -75,7 +71,37 @@ class Command(BaseCommand):
                 self.stdout.write(f'{index}/{len(pending)} {result["cnpj"]} {result["status"]}')
                 time.sleep(max(0, SECONDS_PER_CNPJ - (time.monotonic() - started)))
 
-        self.stdout.write(f'Fim da rodada: {counts or "nada a fazer"}. Resultado em {report}.')
+        self.stdout.write(f'Fim da rodada: {counts or "nada a fazer"}. Resultado em {report}, logs em {logs}.')
+
+    @staticmethod
+    def register(cnpj, type_, days, log_path):
+        """Cadastra um CNPJ gravando cada etapa em `log_path` (refeito a cada tentativa)."""
+        handler = logging.FileHandler(log_path, mode='w', encoding='utf-8')
+        handler.setFormatter(logging.Formatter('%(asctime)s %(message)s', '%Y-%m-%d %H:%M:%S'))
+        level = logger.level
+        logger.setLevel(logging.DEBUG)
+        logger.addHandler(handler)
+        try:
+            log_step(f'CNPJ {format_cnpj(cnpj)}', f'Tipo para cadastro novo: {type_}')
+            try:
+                result = register_customer_vendor(cnpj, type_, days)
+            except requests.HTTPError as error:
+                logger.debug('Erro', exc_info=True)
+                if error.response is not None and error.response.status_code in (402, 429):
+                    raise CommandError(
+                        f'Parado em {format_cnpj(cnpj)}: cota ou limite esgotado ({error}). '
+                        'Rode de novo quando renovar; o progresso está salvo.'
+                    )
+                result = {'cnpj': format_cnpj(cnpj), 'status': 'error', 'message': str(error)}
+            except Exception as error:
+                logger.debug('Erro', exc_info=True)
+                result = {'cnpj': format_cnpj(cnpj), 'status': 'error', 'message': str(error)}
+            log_step('Resultado', result)
+            return result
+        finally:
+            logger.removeHandler(handler)
+            logger.setLevel(level)
+            handler.close()
 
     @staticmethod
     def base():
