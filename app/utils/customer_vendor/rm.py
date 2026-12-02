@@ -120,6 +120,7 @@ def _read_and_put(companyId: str, code: str, change):
     resp.raise_for_status()
 
     current = resp.json()
+    log_step(f'RM: cadastro antes da alteração na coligada {companyId} ({code})', current)
     new = change(current)
     log_step(f'RM: PUT na coligada {companyId} ({code}), o que muda', lambda: changes(current, new))
     resp = session.put(url, json=new, timeout=30)

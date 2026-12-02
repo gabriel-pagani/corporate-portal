@@ -460,6 +460,8 @@ def test_update_customer_vendor_logs_what_changes(rm_session, caplog):
         'name': 'Antigo', 'address': {'city': {'cityInternalId': '9', 'cityDescription': 'Antiga'}},
     })
     update_customer_vendor(companyId='1', code='C00001', **LOOKUP_FIELDS)
+    assert 'RM: cadastro antes da alteração na coligada 1 (C00001)' in caplog.text
+    assert '"cityDescription": "Antiga"' in caplog.text
     assert 'RM: PUT na coligada 1 (C00001)' in caplog.text
     assert "name: 'Antigo' -> 'Empresa Ltda'" in caplog.text
     assert "address.city.cityDescription: 'Antiga' -> None" in caplog.text
