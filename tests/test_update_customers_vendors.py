@@ -40,6 +40,18 @@ def test_processes_each_valid_cnpj_once_with_the_type_of_its_code(tmp_path):
     ]
 
 
+def test_reports_the_round_time_and_the_average_per_cnpj(tmp_path):
+    from io import StringIO
+    out = StringIO()
+    # Um segundo a cada leitura do relógio: começo, 2 por CNPJ (início e espera) e fim
+    with patch(f'{COMMAND}.time.monotonic', side_effect=[0, 1, 2, 3, 4, 125]):
+        run(tmp_path, stdout=out)
+    assert 'Fim da rodada em 0:02:05 (62,5 s por CNPJ)' in out.getvalue()
+    out = StringIO()
+    run(tmp_path, stdout=out)
+    assert 'Fim da rodada em 0:00:00: nada a fazer' in out.getvalue()
+
+
 def test_limit_takes_the_next_pending_cnpjs(tmp_path):
     mock, _ = run(tmp_path, limit=1)
     assert mock.call_count == 1

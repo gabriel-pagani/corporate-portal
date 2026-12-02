@@ -2,6 +2,7 @@ import csv
 import logging
 import re
 import time
+from datetime import timedelta
 from pathlib import Path
 
 import requests
@@ -51,6 +52,7 @@ class Command(BaseCommand):
 
         new_file = not report.exists()
         counts = {}
+        round_started = time.monotonic()
         with report.open('a', encoding='utf-8', newline='') as file:
             writer = csv.DictWriter(file, fieldnames=FIELDS)
             if new_file:
@@ -71,7 +73,13 @@ class Command(BaseCommand):
                 self.stdout.write(f'{index}/{len(pending)} {result["cnpj"]} {result["status"]}')
                 time.sleep(max(0, SECONDS_PER_CNPJ - (time.monotonic() - started)))
 
-        self.stdout.write(f'Fim da rodada: {counts or "nada a fazer"}. Resultado em {report}, logs em {logs}.')
+        elapsed = time.monotonic() - round_started
+        # A média por CNPJ é o que serve para estimar a base inteira
+        average = f' ({elapsed / len(pending):.1f} s por CNPJ)'.replace('.', ',') if pending else ''
+        self.stdout.write(
+            f'Fim da rodada em {timedelta(seconds=round(elapsed))}{average}: {counts or "nada a fazer"}. '
+            f'Resultado em {report}, logs em {logs}.'
+        )
 
     @staticmethod
     def register(cnpj, type_, days, log_path):
