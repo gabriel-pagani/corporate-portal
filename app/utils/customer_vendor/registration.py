@@ -1,4 +1,5 @@
 import re
+from collections import Counter
 from app.utils.customer_vendor.connection import execute_query
 from app.utils.customer_vendor.logs import log_step
 from app.models import ContributorCnae
@@ -86,13 +87,17 @@ def register_customer_vendor(cnpj: str, type_: str, days: int = MAX_DAYS) -> dic
     formatted_cnpj = format_cnpj(cnpj)
     label = TYPE_LABELS[type_]
 
-    existing = {
-        str(company_id): code.strip()
-        for company_id, code in execute_query(
-            "SELECT CODCOLIGADA, CODCFO FROM FCFO WHERE CODCOLIGADA IN (1,5,6) AND CGCCFO = ?",
-            (formatted_cnpj,),
-        )
-    }
+    rows = execute_query(
+        "SELECT CODCOLIGADA, CODCFO FROM FCFO WHERE CODCOLIGADA IN (1,5,6) AND CGCCFO = ?",
+        (formatted_cnpj,),
+    )
+    # Há CNPJ com um cadastro por contrato (CDC, Finame): o RM recusa alterar, e o nome do contrato se perderia
+    per_company = Counter(str(company_id) for company_id, _ in rows)
+    repeated = ', '.join(f'{company_id}: {count}' for company_id, count in sorted(per_company.items()) if count > 1)
+    if repeated:
+        log_step('Cadastros na FCFO (coligada: CODCFO)', [f'{company_id}|{code.strip()}' for company_id, code in rows])
+        raise RuntimeError(f'CNPJ com mais de um cadastro na mesma coligada ({repeated}): acerte no RM.')
+    existing = {str(company_id): code.strip() for company_id, code in rows}
     log_step('Cadastros na FCFO (coligada: CODCFO)', existing or 'Nenhum: cadastro novo.')
 
     data = cnpj_lookup(cnpj=cnpj)

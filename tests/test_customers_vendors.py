@@ -257,6 +257,21 @@ def _register(registros, queries=None, type_='f', with_update=False):
 
 
 @pytest.mark.django_db
+def test_registration_refuses_cnpj_with_more_than_one_record_in_a_company():
+    # Um cadastro por contrato (CDC, Finame): o RM recusa alterar, e o nome do contrato não pode virar o da Receita
+    existing = [(1, 'F01286'), (1, 'F07443'), (5, 'F01286'), (6, 'F01286')]
+    from app.utils.customer_vendor.registration import register_customers_vendors
+    with patch('app.utils.customer_vendor.registration.execute_query', side_effect=[existing]), \
+            patch('app.utils.customer_vendor.registration.cnpj_lookup') as qive, \
+            patch('app.utils.customer_vendor.registration.update_customer_vendor') as update:
+        result = register_customers_vendors([{'cnpj': '11.222.333/0001-81', 'type': 'f'}])
+    assert result['results'][0]['status'] == 'error'
+    assert 'mais de um cadastro na mesma coligada (1: 2)' in result['results'][0]['message']
+    qive.assert_not_called()
+    update.assert_not_called()
+
+
+@pytest.mark.django_db
 def test_registration_fits_the_complement_in_the_fcfo_column():
     from app.utils.customer_vendor.registration import register_customers_vendors
     long = 'Andar T I Sl S101 A S1602       T Ii Sl C101 A C1602      Tiii Sl N101 A N1602'
