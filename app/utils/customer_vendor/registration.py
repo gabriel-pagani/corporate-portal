@@ -1,5 +1,6 @@
 import re
 from collections import Counter
+from time import monotonic
 from app.utils.customer_vendor.connection import execute_query
 from app.utils.customer_vendor.logs import log_step
 from app.models import ContributorCnae, ContributorLegalNature
@@ -183,6 +184,7 @@ def register_customer_vendor(cnpj: str, type_: str, days: int = MAX_DAYS) -> dic
 
 def register_customers_vendors(entries: list) -> dict:
     """Processa a lista de CNPJs e retorna o resultado de cada um."""
+    started = monotonic()
     results = []
     seen = set()
 
@@ -230,6 +232,8 @@ def register_customers_vendors(entries: list) -> dict:
         'updated': sum(1 for r in results if r['status'] == 'updated'),
         'deactivated': sum(1 for r in results if r['status'] == 'deactivated'),
         'errors': sum(1 for r in results if r['status'] == 'error'),
+        # Tempo da requisição inteira, para estimar quanto leva a base toda
+        'seconds': round(monotonic() - started, 2),
     }
 
     return {'summary': summary, 'results': results}

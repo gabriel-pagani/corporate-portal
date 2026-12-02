@@ -295,6 +295,13 @@ def _register(registros, queries=None, type_='f', with_update=False):
 
 
 @pytest.mark.django_db
+def test_registration_summary_reports_the_total_time():
+    with patch('app.utils.customer_vendor.registration.monotonic', side_effect=[100.0, 112.3456]):
+        result, _ = _register(SP_ACTIVE)
+    assert result['summary']['seconds'] == 12.35
+
+
+@pytest.mark.django_db
 def test_registration_refuses_cnpj_with_more_than_one_record_in_a_company():
     # Um cadastro por contrato (CDC, Finame): o RM recusa alterar, e o nome do contrato não pode virar o da Receita
     existing = [(1, 'F01286'), (1, 'F07443'), (5, 'F01286'), (6, 'F01286')]
