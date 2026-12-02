@@ -106,9 +106,13 @@ class Command(BaseCommand):
     @staticmethod
     def base():
         """CNPJs distintos da FCFO, com o tipo tirado do código que já têm. CPFs ficam de fora."""
+        # Sem a pontuação, só o CNPJ tem 14 dígitos (o CPF tem 11)
         rows = execute_query(
-            "SELECT CGCCFO, MIN(CODCFO) FROM FCFO WHERE CODCOLIGADA IN (1,5,6) GROUP BY CGCCFO ORDER BY CGCCFO"
+            "SELECT CGCCFO, MIN(CODCFO) FROM FCFO WHERE CODCOLIGADA IN (1,5,6) "
+            "AND LEN(REPLACE(REPLACE(REPLACE(CGCCFO, '.', ''), '/', ''), '-', '')) = 14 "
+            "GROUP BY CGCCFO ORDER BY CGCCFO"
         )
+        # O dígito verificador ainda barra o 00.000.000/0000-00; os dígitos juntam o mesmo CNPJ gravado com espaço
         seen = set()
         for document, code in rows:
             cnpj = re.sub(r'\D', '', document or '')
