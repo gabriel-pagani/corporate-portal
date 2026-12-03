@@ -91,8 +91,11 @@ def company_codes(existing: dict, type_: str) -> dict:
     return codes
 
 
-def register_customer_vendor(cnpj: str, type_: str, days: int = MAX_DAYS) -> dict:
-    """Cadastra o CNPJ nas coligadas, ou atualiza onde ele já existe. Retorna o resultado da operação."""
+def register_customer_vendor(cnpj: str, type_: str, days: int = MAX_DAYS, dry_run: bool = False) -> dict:
+    """Cadastra o CNPJ nas coligadas, ou atualiza onde ele já existe. Retorna o resultado da operação.
+
+    Com `dry_run`, só classifica: consulta Qive e ReceitaWS, mas não grava nada no RM.
+    """
     formatted_cnpj = format_cnpj(cnpj)
     label = TYPE_LABELS[type_]
 
@@ -117,9 +120,12 @@ def register_customer_vendor(cnpj: str, type_: str, days: int = MAX_DAYS) -> dic
     # Baixada é definitiva: o cadastro existente só é inativado, sem gastar consulta da ReceitaWS
     if status == 'BAIXADA' and existing:
         log_step(f'Situação na Receita: {status}', 'Já existe no RM: só inativa.')
+        codcfo = ', '.join(dict.fromkeys(existing.values()))
+        if dry_run:
+            return {'cnpj': formatted_cnpj, 'status': 'simulated', 'codcfo': codcfo, **info,
+                    'message': 'Simulação: seria inativado, nada foi gravado.'}
         for company_id, code in existing.items():
             deactivate_customer_vendor(companyId=company_id, code=code)
-        codcfo = ', '.join(dict.fromkeys(existing.values()))
         return {
             'cnpj': formatted_cnpj,
             'status': 'deactivated',
@@ -159,6 +165,9 @@ def register_customer_vendor(cnpj: str, type_: str, days: int = MAX_DAYS) -> dic
             data['contributor'] = NOT_CONTRIBUTOR
     log_step('Contribuinte (contributor)', f"{data['contributor']} - {CONTRIBUTOR_LABELS[data['contributor']]}")
     info['contributor'] = CONTRIBUTOR_LABELS[data['contributor']]
+    if dry_run:
+        return {'cnpj': formatted_cnpj, 'status': 'simulated', 'codcfo': ', '.join(dict.fromkeys(existing.values())),
+                **info, 'message': f"Simulação: seria {'atualizado' if existing else 'cadastrado'}, nada foi gravado."}
 
     fields = {key: data[key] for key in (
         'shortName', 'name', 'mainNIF', 'stateRegister', 'zipCode', 'streetType', 'streetName', 'number',

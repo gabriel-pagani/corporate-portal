@@ -16,7 +16,7 @@ ROWS = [
 ]
 
 
-def ok(cnpj, type_, days):
+def ok(cnpj, type_, days, dry_run=False):
     return {'cnpj': cnpj, 'status': 'updated', 'message': 'ok', 'codcfo': 'X'}
 
 
@@ -67,7 +67,7 @@ def test_limit_must_be_between_1_and_50(tmp_path, limit):
 
 
 def test_resumes_skipping_done_and_retrying_errors(tmp_path):
-    def first(cnpj, type_, days):
+    def first(cnpj, type_, days, dry_run=False):
         if cnpj == '04252011000110':
             raise RuntimeError('CNPJ com situação irregular')
         return {'cnpj': '11.222.333/0001-81', 'status': 'deactivated', 'message': 'inativado', 'codcfo': 'C00001'}
@@ -83,7 +83,7 @@ def test_resumes_skipping_done_and_retrying_errors(tmp_path):
 
 @pytest.mark.parametrize('status_code', [402, 429])
 def test_quota_or_rate_limit_stops_without_writing_that_cnpj(tmp_path, status_code):
-    def quota(cnpj, type_, days):
+    def quota(cnpj, type_, days, dry_run=False):
         if cnpj == '11222333000181':
             raise requests.HTTPError(f'{status_code} Error', response=Mock(status_code=status_code))
         return ok(cnpj, type_, days)
@@ -95,7 +95,7 @@ def test_quota_or_rate_limit_stops_without_writing_that_cnpj(tmp_path, status_co
 
 
 def test_other_http_errors_become_error_lines(tmp_path):
-    def broken(cnpj, type_, days):
+    def broken(cnpj, type_, days, dry_run=False):
         raise requests.HTTPError('500 Error', response=Mock(status_code=500))
 
     _, lines = run(tmp_path, register=broken)
@@ -118,7 +118,7 @@ def test_writes_a_log_per_cnpj_with_each_step_and_the_error(tmp_path):
     import logging
     from app.utils.customer_vendor.logs import log_step, logger
 
-    def register(cnpj, type_, days):
+    def register(cnpj, type_, days, dry_run=False):
         log_step('Qive (cnpj_lookup)', {'status': 'ATIVA'})
         if cnpj == '11222333000181':
             raise RuntimeError('CNPJ com situação irregular')
@@ -140,11 +140,11 @@ def test_writes_a_log_per_cnpj_with_each_step_and_the_error(tmp_path):
 def test_retry_rewrites_the_log_of_the_cnpj(tmp_path):
     from app.utils.customer_vendor.logs import log_step
 
-    def first(cnpj, type_, days):
+    def first(cnpj, type_, days, dry_run=False):
         log_step('primeira tentativa')
         raise RuntimeError('falhou')
 
-    def second(cnpj, type_, days):
+    def second(cnpj, type_, days, dry_run=False):
         log_step('segunda tentativa')
         return ok(cnpj, type_, days)
 
@@ -157,7 +157,7 @@ def test_retry_rewrites_the_log_of_the_cnpj(tmp_path):
 def test_report_has_name_situation_and_contributor(tmp_path):
     from app.utils.customer_vendor.registration import RegistrationError
 
-    def register(cnpj, type_, days):
+    def register(cnpj, type_, days, dry_run=False):
         if cnpj == '11222333000181':
             raise RegistrationError('CNPJ com situação irregular', {'name': 'Outra Ltda', 'situation': 'INAPTA'})
         return {**ok(cnpj, type_, days), 'name': 'Empresa Ltda', 'situation': 'ATIVA', 'contributor': 'Isento'}
@@ -166,6 +166,21 @@ def test_report_has_name_situation_and_contributor(tmp_path):
     assert [(line['razao_social'], line['situacao'], line['contribuinte'], line['status']) for line in lines] == [
         ('Empresa Ltda', 'ATIVA', 'Isento', 'updated'), ('Outra Ltda', 'INAPTA', '', 'error'),
     ]
+
+
+def test_dry_run_reaches_the_registration_and_resumes_on_its_own_status(tmp_path):
+    def simulate(cnpj, type_, days, dry_run=False):
+        return {'cnpj': cnpj, 'status': 'simulated', 'message': 'Simulação', 'contributor': 'Contribuinte'}
+
+    mock, _ = run(tmp_path, register=simulate, dry_run=True, limit=1)
+    assert mock.call_args.kwargs == {'dry_run': True}
+    mock, lines = run(tmp_path, register=simulate, dry_run=True)
+    assert [c.args[0] for c in mock.call_args_list] == ['11222333000181']
+    assert [line['status'] for line in lines] == ['simulated', 'simulated']
+    # A simulação não conta como feito para a rodada de verdade
+    mock, _ = run(tmp_path)
+    assert mock.call_count == 2
+    assert mock.call_args.kwargs == {'dry_run': False}
 
 
 def test_old_report_is_rewritten_with_the_new_columns(tmp_path):

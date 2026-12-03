@@ -685,6 +685,40 @@ def test_registration_result_carries_name_situation_and_contributor():
     assert (item['name'], item['situation'], item['contributor']) == ('Empresa Ltda', 'ATIVA', 'Contribuinte')
 
 
+def _dry_run(status, existing):
+    from app.utils.customer_vendor.registration import register_customer_vendor
+    with patch('app.utils.customer_vendor.registration.execute_query', side_effect=[existing]) as query, \
+            patch('app.utils.customer_vendor.registration.cnpj_lookup', return_value={**QIVE_DATA, 'status': status}), \
+            patch('app.utils.customer_vendor.registration.ccc_lookup', side_effect=SP_ACTIVE), \
+            patch('app.utils.customer_vendor.registration.create_new_customer_vendor') as create, \
+            patch('app.utils.customer_vendor.registration.update_customer_vendor') as update, \
+            patch('app.utils.customer_vendor.registration.deactivate_customer_vendor') as deactivate:
+        result = register_customer_vendor('11222333000181', 'c', dry_run=True)
+    # Só a consulta dos cadastros na FCFO: nenhum UPDATE e nenhuma chamada de gravação no RM
+    assert query.call_count == 1
+    for mock in (create, update, deactivate):
+        mock.assert_not_called()
+    return result
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize('existing, action, codcfo', [([], 'cadastrado', ''), ([(1, 'C00010')], 'atualizado', 'C00010')])
+def test_registration_dry_run_classifies_without_writing(existing, action, codcfo):
+    ContributorCnae.objects.create(code='4120400', counts=True)
+    ContributorLegalNature.objects.create(code='2', counts=True)
+    result = _dry_run('ATIVA', existing)
+    assert result['status'] == 'simulated' and result['codcfo'] == codcfo
+    assert (result['name'], result['situation'], result['contributor']) == ('Empresa Ltda', 'ATIVA', 'Contribuinte')
+    assert f'seria {action}' in result['message']
+
+
+@pytest.mark.django_db
+def test_registration_dry_run_does_not_deactivate_a_closed_cnpj():
+    result = _dry_run('BAIXADA', [(1, 'C00010')])
+    assert result['status'] == 'simulated' and 'seria inativado' in result['message']
+    assert result['situation'] == 'BAIXADA'
+
+
 @pytest.mark.django_db
 def test_irregular_situation_error_carries_name_and_situation():
     from app.utils.customer_vendor.registration import RegistrationError, register_customer_vendor

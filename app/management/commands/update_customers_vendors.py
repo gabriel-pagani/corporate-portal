@@ -20,6 +20,8 @@ PILOT_MAX = 50
 SECONDS_PER_CNPJ = 60 / 20
 DONE = {'created', 'updated', 'deactivated'}
 FIELDS = ['data', 'cnpj', 'razao_social', 'situacao', 'contribuinte', 'status', 'codcfo', 'mensagem']
+REPORT = '/app/media_root/atualizacao_clientes_fornecedores.csv'
+DRY_RUN_REPORT = '/app/media_root/simulacao_clientes_fornecedores.csv'
 
 
 class Command(BaseCommand):
@@ -28,21 +30,24 @@ class Command(BaseCommand):
     def add_arguments(self, parser):
         parser.add_argument('--limit', type=int, help=f'Piloto: processa só os N próximos CNPJs (1 a {PILOT_MAX}).')
         parser.add_argument('--days', type=int, default=MAX_DAYS, help='Defasagem aceita no CCC da ReceitaWS.')
-        parser.add_argument('--report', default='/app/media_root/atualizacao_clientes_fornecedores.csv',
-                            help='CSV com o resultado de cada CNPJ; também guarda o progresso. '
-                                 'O log de cada CNPJ vai para a pasta de mesmo nome.')
+        parser.add_argument('--report',
+                            help=f'CSV com o resultado de cada CNPJ; também guarda o progresso. Padrão: {REPORT} '
+                                 f'({DRY_RUN_REPORT} com --dry-run). O log de cada CNPJ vai para a pasta de mesmo nome.')
+        parser.add_argument('--dry-run', action='store_true',
+                            help='Só classifica e gera o CSV, sem gravar nada no RM (gasta cota da Qive e da ReceitaWS).')
 
-    def handle(self, *args, limit=None, days=MAX_DAYS, report='', **options):
+    def handle(self, *args, limit=None, days=MAX_DAYS, report=None, dry_run=False, **options):
         if limit is not None and not 1 <= limit <= PILOT_MAX:
             raise CommandError(f'O --limit vai de 1 a {PILOT_MAX}.')
 
-        report = Path(report)
+        report = Path(report or (DRY_RUN_REPORT if dry_run else REPORT))
         done = set()
         if report.exists():
             with report.open(encoding='utf-8', newline='') as file:
                 reader = csv.DictReader(file)
                 rows = list(reader)
-            done = {re.sub(r'\D', '', row['cnpj']) for row in rows if row['status'] in DONE}
+            finished = {'simulated'} if dry_run else DONE
+            done = {re.sub(r'\D', '', row['cnpj']) for row in rows if row['status'] in finished}
             if reader.fieldnames != FIELDS:
                 # Relatório de antes das colunas novas: regrava com o cabeçalho atual para o append não desalinhar
                 with report.open('w', encoding='utf-8', newline='') as file:
@@ -53,6 +58,8 @@ class Command(BaseCommand):
         pending = [(cnpj, type_) for cnpj, type_ in self.base() if cnpj not in done]
         if limit:
             pending = pending[:limit]
+        if dry_run:
+            self.stdout.write('Simulação: nada é gravado no RM.')
         self.stdout.write(f'{len(done)} já feitos, {len(pending)} nesta rodada.')
 
         logs = report.with_suffix('')
@@ -67,7 +74,7 @@ class Command(BaseCommand):
                 writer.writeheader()
             for index, (cnpj, type_) in enumerate(pending, start=1):
                 started = time.monotonic()
-                result = self.register(cnpj, type_, days, logs / f'{cnpj}.log')
+                result = self.register(cnpj, type_, days, logs / f'{cnpj}.log', dry_run)
 
                 writer.writerow({
                     'data': timezone.localtime().isoformat(timespec='seconds'),
@@ -93,7 +100,7 @@ class Command(BaseCommand):
         )
 
     @staticmethod
-    def register(cnpj, type_, days, log_path):
+    def register(cnpj, type_, days, log_path, dry_run=False):
         """Cadastra um CNPJ gravando cada etapa em `log_path` (refeito a cada tentativa)."""
         handler = logging.FileHandler(log_path, mode='w', encoding='utf-8')
         handler.setFormatter(logging.Formatter('%(asctime)s %(message)s', '%Y-%m-%d %H:%M:%S'))
@@ -103,7 +110,7 @@ class Command(BaseCommand):
         try:
             log_step(f'CNPJ {format_cnpj(cnpj)}', f'Tipo para cadastro novo: {type_}')
             try:
-                result = register_customer_vendor(cnpj, type_, days)
+                result = register_customer_vendor(cnpj, type_, days, dry_run=dry_run)
             except requests.HTTPError as error:
                 logger.debug('Erro', exc_info=True)
                 if error.response is not None and error.response.status_code in (402, 429):
