@@ -16,7 +16,7 @@ from django.http import HttpResponse
 from django.utils import timezone
 from django.utils.html import format_html, format_html_join
 from .models import (
-    ContributorCnae, ContributorLegalNature, CostCenter, User, Group, Sector, Dashboard, GroupDashboards, TonerLocation, TonerRequest, TonerRequestItem,
+    ContributorCnae, ContributorLegalNature, ContributorState, CostCenter, User, Group, Sector, Dashboard, GroupDashboards, TonerLocation, TonerRequest, TonerRequestItem,
     Notification, LoginAttempt, LoginFailure, LoginLog, TwoFactorDevice,
 )
 from .utils.permissions_report import permissions_report_pdf, user_permissions_report
@@ -194,6 +194,12 @@ class ContributorLegalNatureAdmin(VersionAdmin, UnaccentSearchAdmin):
     list_display = ('code', 'description', 'counts')
     search_fields = ('code', 'description__unaccent')
     list_filter = ('counts',)
+
+
+@admin.register(ContributorState)
+class ContributorStateAdmin(VersionAdmin):
+    list_display = ('code', 'accepts_exempt')
+    list_filter = ('accepts_exempt',)
 
 
 @admin.register(Dashboard)

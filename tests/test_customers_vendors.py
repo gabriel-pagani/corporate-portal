@@ -8,7 +8,7 @@ from django.core.exceptions import ValidationError
 from django.test import Client
 from django.urls import reverse
 
-from app.models import ContributorCnae, ContributorLegalNature, User
+from app.models import ContributorCnae, ContributorLegalNature, ContributorState, User
 
 
 @pytest.fixture
@@ -370,6 +370,30 @@ def test_registration_lets_the_cnae_decide_when_the_legal_nature_counts():
     ContributorLegalNature.objects.create(code='2', counts=True)
     _, create = _register(SP_ACTIVE)
     assert create.call_args.kwargs['contributor'] == 1
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize('listed, expected', [
+    ([], 2),
+    ([('RJ', False)], 2),
+    ([('SP', True)], 2),
+    ([('SP', False)], 0),
+])
+def test_registration_exempt_depends_on_the_state(listed, expected):
+    # Sem IE na UF (SP) e com CNAE: isento, salvo se a UF estiver cadastrada sem aceitar isento
+    ContributorCnae.objects.create(code='4120400', counts=True)
+    ContributorLegalNature.objects.create(code='2', counts=True)
+    for code, accepts in listed:
+        ContributorState.objects.create(code=code, accepts_exempt=accepts)
+    _, create = _register([[]])
+    assert create.call_args.kwargs['contributor'] == expected
+
+
+@pytest.mark.django_db
+def test_contributor_state_accepts_only_known_states():
+    ContributorState(code='SP').full_clean()
+    with pytest.raises(ValidationError):
+        ContributorState(code='XX').full_clean()
 
 
 @pytest.mark.django_db

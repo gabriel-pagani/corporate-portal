@@ -3,9 +3,9 @@ from collections import Counter
 from time import monotonic
 from app.utils.customer_vendor.connection import execute_query
 from app.utils.customer_vendor.logs import log_step
-from app.models import ContributorCnae, ContributorLegalNature
+from app.models import ContributorCnae, ContributorLegalNature, ContributorState
 from app.utils.customer_vendor.qive import cnpj_lookup
-from app.utils.customer_vendor.receitaws import MAX_DAYS, NOT_CONTRIBUTOR, ccc_lookup, contributor, state_registration
+from app.utils.customer_vendor.receitaws import EXEMPT, MAX_DAYS, NOT_CONTRIBUTOR, ccc_lookup, contributor, state_registration
 from app.utils.customer_vendor.rm import create_new_customer_vendor, deactivate_customer_vendor, update_customer_vendor
 from app.utils.customer_vendor.validator import is_valid_cnpj
 
@@ -142,6 +142,11 @@ def register_customer_vendor(cnpj: str, type_: str, days: int = MAX_DAYS) -> dic
     data['stateRegister'] = registration['ie'] if registration else ''
     # Só a natureza cadastrada que contabiliza deixa o CNAE decidir; sem cadastro ou desmarcada, vence o CNAE
     data['contributor'] = contributor(registration, has_cnae) if nature and nature.counts else NOT_CONTRIBUTOR
+    if data['contributor'] == EXEMPT:
+        accepts = ContributorState.accepts(data['stateCode'])
+        log_step(f"UF {data['stateCode']} aceita isento? (ContributorState.accepts)", 'Sim.' if accepts else 'Não: vira não contribuinte.')
+        if not accepts:
+            data['contributor'] = NOT_CONTRIBUTOR
     log_step('Contribuinte (contributor)', f"{data['contributor']} - {CONTRIBUTOR_LABELS[data['contributor']]}")
 
     fields = {key: data[key] for key in (

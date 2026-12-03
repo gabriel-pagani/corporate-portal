@@ -172,6 +172,37 @@ class ContributorLegalNature(models.Model):
         verbose_name_plural = 'Naturezas Jurídicas de Contribuinte'
 
 
+STATES = (
+    'AC', 'AL', 'AM', 'AP', 'BA', 'CE', 'DF', 'ES', 'GO', 'MA', 'MG', 'MS', 'MT', 'PA',
+    'PB', 'PE', 'PI', 'PR', 'RJ', 'RN', 'RO', 'RR', 'RS', 'SC', 'SE', 'SP', 'TO',
+)
+
+
+class ContributorState(models.Model):
+    """UFs e se aceitam o contribuinte isento; a UF sem cadastro aceita."""
+    code = models.CharField(
+        max_length=2,
+        unique=True,
+        choices=[(state, state) for state in STATES],
+        error_messages={'unique': 'Esta UF já está cadastrada.'},
+        verbose_name='UF',
+    )
+    accepts_exempt = models.BooleanField(default=False, verbose_name='Aceita isento?')
+
+    @classmethod
+    def accepts(cls, state: str) -> bool:
+        """Só a UF cadastrada com "Aceita isento?" desmarcado recusa o isento."""
+        return not cls.objects.filter(code=state.upper(), accepts_exempt=False).exists()
+
+    def __str__(self):
+        return self.code
+
+    class Meta:
+        ordering = ['code']
+        verbose_name = 'UF do Contribuinte Isento'
+        verbose_name_plural = 'UFs do Contribuinte Isento'
+
+
 class User(AbstractUser):
     email = models.EmailField(blank=True, null=True, verbose_name='Endereço de email')
     observations = models.TextField(blank=True, null=True, verbose_name='Observações')
