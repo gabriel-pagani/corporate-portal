@@ -31,6 +31,14 @@ NEXT_CODE_QUERY = """
 """
 
 
+class RegistrationError(RuntimeError):
+    """Erro depois da consulta à Qive: leva a razão social e a situação para o relatório do comando."""
+
+    def __init__(self, message: str, info: dict):
+        super().__init__(message)
+        self.info = info
+
+
 def format_cnpj(cnpj: str) -> str:
     return f"{cnpj[:2]}.{cnpj[2:5]}.{cnpj[5:8]}/{cnpj[8:12]}-{cnpj[12:]}"
 
@@ -104,6 +112,7 @@ def register_customer_vendor(cnpj: str, type_: str, days: int = MAX_DAYS) -> dic
     data = cnpj_lookup(cnpj=cnpj)
     log_step('Qive (cnpj_lookup)', data)
     status = data['status'].upper()
+    info = {'name': data['name'], 'situation': status}
 
     # Baixada é definitiva: o cadastro existente só é inativado, sem gastar consulta da ReceitaWS
     if status == 'BAIXADA' and existing:
@@ -116,11 +125,12 @@ def register_customer_vendor(cnpj: str, type_: str, days: int = MAX_DAYS) -> dic
             'status': 'deactivated',
             'message': f'O cadastro {formatted_cnpj} foi inativado porque o CNPJ está baixado na Receita! CODCFO: {codcfo}',
             'codcfo': codcfo,
+            **info,
         }
 
     if status != 'ATIVA':
         log_step(f'Situação na Receita: {status}', 'Irregular: para aqui.')
-        raise RuntimeError('CNPJ com situação irregular')
+        raise RegistrationError('CNPJ com situação irregular', info)
     log_step(f'Situação na Receita: {status}', 'Segue para a ReceitaWS.')
 
     # Consultado só depois da situação, para não gastar cota da ReceitaWS com CNPJ irregular
@@ -148,6 +158,7 @@ def register_customer_vendor(cnpj: str, type_: str, days: int = MAX_DAYS) -> dic
         if not accepts:
             data['contributor'] = NOT_CONTRIBUTOR
     log_step('Contribuinte (contributor)', f"{data['contributor']} - {CONTRIBUTOR_LABELS[data['contributor']]}")
+    info['contributor'] = CONTRIBUTOR_LABELS[data['contributor']]
 
     fields = {key: data[key] for key in (
         'shortName', 'name', 'mainNIF', 'stateRegister', 'zipCode', 'streetType', 'streetName', 'number',
@@ -178,12 +189,14 @@ def register_customer_vendor(cnpj: str, type_: str, days: int = MAX_DAYS) -> dic
             'status': 'updated',
             'message': f'O cadastro {formatted_cnpj} foi atualizado! CODCFO: {codcfo}',
             'codcfo': codcfo,
+            **info,
         }
     return {
         'cnpj': formatted_cnpj,
         'status': 'created',
         'message': f'Sucesso ao cadastrar o {label} {formatted_cnpj}! CODCFO: {codcfo}',
         'codcfo': codcfo,
+        **info,
     }
 
 

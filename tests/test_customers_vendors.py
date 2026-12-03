@@ -674,3 +674,22 @@ def test_screen_rejects_more_than_ten_cnpjs_and_keeps_the_list(client, operator)
     assert response.context['batch_error'] == 'Cadastre no máximo 10 CNPJs por vez.'
     assert response.context['pending'] == entries
     assert b'data-max-entries="10"' in response.content
+
+
+@pytest.mark.django_db
+def test_registration_result_carries_name_situation_and_contributor():
+    ContributorCnae.objects.create(code='4120400', counts=True)
+    ContributorLegalNature.objects.create(code='2', counts=True)
+    result, _ = _register(SP_ACTIVE)
+    item = result['results'][0]
+    assert (item['name'], item['situation'], item['contributor']) == ('Empresa Ltda', 'ATIVA', 'Contribuinte')
+
+
+@pytest.mark.django_db
+def test_irregular_situation_error_carries_name_and_situation():
+    from app.utils.customer_vendor.registration import RegistrationError, register_customer_vendor
+    with patch('app.utils.customer_vendor.registration.execute_query', side_effect=[[]]), \
+            patch('app.utils.customer_vendor.registration.cnpj_lookup', return_value={**QIVE_DATA, 'status': 'INAPTA'}):
+        with pytest.raises(RegistrationError) as error:
+            register_customer_vendor('11222333000181', 'c')
+    assert error.value.info == {'name': 'Empresa Ltda', 'situation': 'INAPTA'}

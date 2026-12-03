@@ -19,7 +19,7 @@ PILOT_MAX = 50
 # A ReceitaWS aceita 20 consultas por minuto; a Qive (600/min) não limita
 SECONDS_PER_CNPJ = 60 / 20
 DONE = {'created', 'updated', 'deactivated'}
-FIELDS = ['data', 'cnpj', 'status', 'codcfo', 'mensagem']
+FIELDS = ['data', 'cnpj', 'razao_social', 'situacao', 'contribuinte', 'status', 'codcfo', 'mensagem']
 
 
 class Command(BaseCommand):
@@ -40,7 +40,15 @@ class Command(BaseCommand):
         done = set()
         if report.exists():
             with report.open(encoding='utf-8', newline='') as file:
-                done = {re.sub(r'\D', '', row['cnpj']) for row in csv.DictReader(file) if row['status'] in DONE}
+                reader = csv.DictReader(file)
+                rows = list(reader)
+            done = {re.sub(r'\D', '', row['cnpj']) for row in rows if row['status'] in DONE}
+            if reader.fieldnames != FIELDS:
+                # Relatório de antes das colunas novas: regrava com o cabeçalho atual para o append não desalinhar
+                with report.open('w', encoding='utf-8', newline='') as file:
+                    writer = csv.DictWriter(file, fieldnames=FIELDS)
+                    writer.writeheader()
+                    writer.writerows(rows)
 
         pending = [(cnpj, type_) for cnpj, type_ in self.base() if cnpj not in done]
         if limit:
@@ -64,6 +72,9 @@ class Command(BaseCommand):
                 writer.writerow({
                     'data': timezone.localtime().isoformat(timespec='seconds'),
                     'cnpj': result['cnpj'],
+                    'razao_social': result.get('name', ''),
+                    'situacao': result.get('situation', ''),
+                    'contribuinte': result.get('contributor', ''),
                     'status': result['status'],
                     'codcfo': result.get('codcfo', ''),
                     'mensagem': result['message'],
@@ -103,7 +114,8 @@ class Command(BaseCommand):
                 result = {'cnpj': format_cnpj(cnpj), 'status': 'error', 'message': str(error)}
             except Exception as error:
                 logger.debug('Erro', exc_info=True)
-                result = {'cnpj': format_cnpj(cnpj), 'status': 'error', 'message': str(error)}
+                # O erro depois da Qive traz a razão social e a situação para o relatório
+                result = {'cnpj': format_cnpj(cnpj), 'status': 'error', 'message': str(error), **getattr(error, 'info', {})}
             log_step('Resultado', result)
             return result
         finally:

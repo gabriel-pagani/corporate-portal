@@ -152,3 +152,26 @@ def test_retry_rewrites_the_log_of_the_cnpj(tmp_path):
     run(tmp_path, register=second, limit=1)
     text = (tmp_path / 'resultado' / '04252011000110.log').read_text(encoding='utf-8')
     assert 'segunda tentativa' in text and 'primeira tentativa' not in text
+
+
+def test_report_has_name_situation_and_contributor(tmp_path):
+    from app.utils.customer_vendor.registration import RegistrationError
+
+    def register(cnpj, type_, days):
+        if cnpj == '11222333000181':
+            raise RegistrationError('CNPJ com situação irregular', {'name': 'Outra Ltda', 'situation': 'INAPTA'})
+        return {**ok(cnpj, type_, days), 'name': 'Empresa Ltda', 'situation': 'ATIVA', 'contributor': 'Isento'}
+
+    _, lines = run(tmp_path, register=register)
+    assert [(line['razao_social'], line['situacao'], line['contribuinte'], line['status']) for line in lines] == [
+        ('Empresa Ltda', 'ATIVA', 'Isento', 'updated'), ('Outra Ltda', 'INAPTA', '', 'error'),
+    ]
+
+
+def test_old_report_is_rewritten_with_the_new_columns(tmp_path):
+    report = tmp_path / 'resultado.csv'
+    report.write_text('data,cnpj,status,codcfo,mensagem\r\n2026-12-01,04252011000110,updated,X,ok\r\n', encoding='utf-8')
+    mock, lines = run(tmp_path)
+    assert [c.args[0] for c in mock.call_args_list] == ['11222333000181']
+    assert list(lines[0]) == ['data', 'cnpj', 'razao_social', 'situacao', 'contribuinte', 'status', 'codcfo', 'mensagem']
+    assert [(line['cnpj'], line['razao_social']) for line in lines] == [('04252011000110', ''), ('11222333000181', '')]
