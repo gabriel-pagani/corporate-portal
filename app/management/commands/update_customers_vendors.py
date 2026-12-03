@@ -15,7 +15,6 @@ from app.utils.customer_vendor.receitaws import MAX_DAYS
 from app.utils.customer_vendor.registration import format_cnpj, register_customer_vendor
 from app.utils.customer_vendor.validator import is_valid_cnpj
 
-PILOT_MAX = 50
 # A ReceitaWS aceita 20 consultas por minuto; a Qive (600/min) não limita
 SECONDS_PER_CNPJ = 60 / 20
 DONE = {'created', 'updated', 'deactivated'}
@@ -28,7 +27,7 @@ class Command(BaseCommand):
     help = 'Passa os CNPJs da FCFO (coligadas 1, 5 e 6) pelo cadastro do portal, retomando de onde parou.'
 
     def add_arguments(self, parser):
-        parser.add_argument('--limit', type=int, help=f'Piloto: processa só os N próximos CNPJs (1 a {PILOT_MAX}).')
+        parser.add_argument('--limit', type=int, help='Processa só os N próximos CNPJs.')
         parser.add_argument('--days', type=int, default=MAX_DAYS, help='Defasagem aceita no CCC da ReceitaWS.')
         parser.add_argument('--report',
                             help=f'CSV com o resultado de cada CNPJ; também guarda o progresso. Padrão: {REPORT} '
@@ -37,8 +36,8 @@ class Command(BaseCommand):
                             help='Só classifica e gera o CSV, sem gravar nada no RM (gasta cota da Qive e da ReceitaWS).')
 
     def handle(self, *args, limit=None, days=MAX_DAYS, report=None, dry_run=False, **options):
-        if limit is not None and not 1 <= limit <= PILOT_MAX:
-            raise CommandError(f'O --limit vai de 1 a {PILOT_MAX}.')
+        if limit is not None and limit < 1:
+            raise CommandError('O --limit tem que ser pelo menos 1.')
 
         report = Path(report or (DRY_RUN_REPORT if dry_run else REPORT))
         done = set()

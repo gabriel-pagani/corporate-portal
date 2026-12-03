@@ -60,10 +60,15 @@ def test_limit_takes_the_next_pending_cnpjs(tmp_path):
     assert len(lines) == 2
 
 
-@pytest.mark.parametrize('limit', [0, 51])
-def test_limit_must_be_between_1_and_50(tmp_path, limit):
-    with pytest.raises(CommandError, match='1 a 50'):
+@pytest.mark.parametrize('limit', [0, -1])
+def test_limit_must_be_at_least_1(tmp_path, limit):
+    with pytest.raises(CommandError, match='pelo menos 1'):
         run(tmp_path, limit=limit)
+
+
+def test_limit_has_no_ceiling(tmp_path):
+    mock, _ = run(tmp_path, limit=1000)
+    assert mock.call_count == 2
 
 
 def test_resumes_skipping_done_and_retrying_errors(tmp_path):
