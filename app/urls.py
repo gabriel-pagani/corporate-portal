@@ -1,10 +1,14 @@
-from django.urls import path
+from django.urls import path, re_path
 from django.views.generic import RedirectView
 from app.views.auth import login_view, logout_view, login_token_view, otp_setup_view
 from app.views.home import home_view, tickets_view, home_layout_api
 from app.views.contacts import contacts_view, contact_update_api
 from app.views.dashboards import dashboards_view, dashboard_view, favorite_dashboard
-from app.views.customers_vendors import customers_vendors_view, customers_vendors_api
+from app.views.customers_vendors import (
+    customers_vendors_view, customers_vendors_api, customer_vendor_forms_view, customer_vendor_add_view,
+    customer_vendor_add_qive_view, customer_vendor_change_view, customer_vendor_change_qive_view,
+    customer_vendor_edit_view, customer_vendor_edit_qive_view, customer_vendor_document_view,
+)
 from app.views.toners import toners_view, toners_api, toner_api, toner_movements_api, toner_requests_api
 from app.views.notifications import notifications_view, notifications_api, notification_read_api, notifications_read_all_api
 from app.views.library import (
@@ -27,6 +31,14 @@ urlpatterns = [
     path('toners/', toners_view, name='toners'),
     path('notifications/', notifications_view, name='notifications'),
     path('customers-vendors/', customers_vendors_view, name='customers-vendors'),
+    path('customers-vendors/forms/', customer_vendor_forms_view, name='customer-vendor-forms'),
+    path('customers-vendors/add/<str:token>/', customer_vendor_add_view, name='customer-vendor-add'),
+    path('customers-vendors/add/<str:token>/qive/', customer_vendor_add_qive_view, name='customer-vendor-add-qive'),
+    re_path(r'^customers-vendors/(?P<document>\d{11}|\d{14})/change/$', customer_vendor_edit_view, name='customer-vendor-edit'),
+    re_path(r'^customers-vendors/(?P<document>\d{11}|\d{14})/change/qive/$', customer_vendor_edit_qive_view, name='customer-vendor-edit-qive'),
+    re_path(r'^customers-vendors/(?P<document>\d{11}|\d{14})/change/(?P<token>[\w-]+)/$', customer_vendor_change_view, name='customer-vendor-change'),
+    re_path(r'^customers-vendors/(?P<document>\d{11}|\d{14})/change/(?P<token>[\w-]+)/qive/$', customer_vendor_change_qive_view, name='customer-vendor-change-qive'),
+    path('customers-vendors/documents/<int:document_id>/', customer_vendor_document_view, name='customer-vendor-document'),
     path('tickets/', tickets_view, name='tickets'),
     path('library/', library_view, name='library'),
     path('library/documents/<int:document_id>/download/', library_download_view, name='library-download'),

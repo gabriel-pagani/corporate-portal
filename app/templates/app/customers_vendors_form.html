@@ -1,0 +1,52 @@
+{% extends 'global/global.html' %}
+{% load static %}
+
+{% block title %}{{ title }}{% endblock %}
+{% block head %}
+<link href="{% static 'app/css/toners.css' %}" rel="stylesheet">
+<link href="{% static 'app/css/create-form.css' %}" rel="stylesheet">
+<link href="{% static 'app/css/customers-vendors.css' %}" rel="stylesheet">
+<script src="{% static 'app/js/customers-vendors-form.js' %}" defer></script>
+{% endblock %}
+
+{% block body %}
+<main class="container narrow">
+    <div class="header">
+        {% if internal %}
+        <a href="{% url 'app:customer-vendor-forms' %}"><img src="{% static 'global/images/black_logo.png' %}" alt="Voltar aos cadastros" class="logo"></a>
+        {% else %}
+        <img src="{% static 'global/images/black_logo.png' %}" alt="Grupo SMI" class="logo">
+        {% endif %}
+        <div class="header-text"><h1>{{ title }}</h1></div>
+    </div>
+    <form method="post" enctype="multipart/form-data" novalidate id="customer-vendor-form"{% if qive_url %} data-qive-url="{{ qive_url }}"{% endif %}>
+        {% csrf_token %}
+        {% if form.errors %}<p class="form-warning" role="alert">Confira os campos marcados.</p>{% endif %}
+        {% for section in form.sections %}
+        <section class="card" data-section="{{ section.key }}">
+            <div class="card-header">
+                <h2>{{ section.title }}</h2>
+            </div>
+            <div class="form-grid">
+                {% for item in section.items %}
+                <div class="field{% if item.question.type == 'textarea' or item.question.type == 'confirm' %} field-wide{% endif %}" data-question="{{ item.question.key }}">
+                    {% if item.question.type == 'confirm' %}
+                    <label class="checkbox-label">{{ item.field }} {{ item.field.label }}</label>
+                    {% else %}
+                    <label for="{{ item.field.id_for_label }}"><span data-label>{{ item.label }}</span>{% if item.question.required %} *{% endif %}</label>
+                    {{ item.field }}
+                    {% endif %}
+                    {% if item.current %}
+                    <small class="current-file">Enviado: {% if internal %}<a href="{% url 'app:customer-vendor-document' item.current.id %}">{{ item.current.file_name }}</a>{% else %}{{ item.current.file_name }}{% endif %}</small>
+                    {% endif %}
+                    {% for error in item.field.errors %}<p class="form-warning">{{ error }}</p>{% endfor %}
+                </div>
+                {% endfor %}
+            </div>
+        </section>
+        {% endfor %}
+        <button type="submit" class="button primary">{% if internal %}Salvar{% else %}Enviar{% endif %}</button>
+    </form>
+</main>
+{{ form.rules|json_script:"form-rules" }}
+{% endblock %}

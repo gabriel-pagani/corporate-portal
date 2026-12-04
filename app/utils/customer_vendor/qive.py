@@ -13,7 +13,8 @@ from app.utils.customer_vendor.formatter import (
 )
 
 
-def cnpj_lookup(cnpj: str) -> dict:
+def _fetch(cnpj: str) -> dict:
+    """Os dados do CNPJ como a Qive manda, sem tratamento."""
     if not settings.QIVE_API_ID or not settings.QIVE_API_KEY:
         raise RuntimeError('Credenciais da Qive não configuradas.')
 
@@ -35,6 +36,29 @@ def cnpj_lookup(cnpj: str) -> dict:
 
     if (isinstance(resp, dict) and resp.get("status") == "ERROR") or data.get("status") == "ERROR":
         raise RuntimeError(resp.get("message"))
+
+    return data
+
+
+def form_fields(cnpj: str) -> dict:
+    """O que a Qive preenche no formulário de cadastro, já com os nomes dos campos dele."""
+    data = _fetch(cnpj)
+    return {
+        "name": (data.get("nome") or "").strip(),
+        "trade_name": (data.get("fantasia") or "").strip(),
+        "zip_code": re.sub(r"\D", "", data.get("cep") or ""),
+        "street": (data.get("logradouro") or "").strip().title(),
+        "number": format_number(data.get("numero")),
+        "district": (data.get("bairro") or "").strip().title(),
+        "city": (data.get("municipio") or "").strip().title(),
+        "state": (data.get("uf") or "").strip().upper(),
+        "email": (data.get("email") or "").strip().lower(),
+        "phone": re.sub(r"\D", "", format_phone(data.get("telefone") or "")),
+    }
+
+
+def cnpj_lookup(cnpj: str) -> dict:
+    data = _fetch(cnpj)
 
     # Sem o CNAE não dá para decidir o contributor; melhor falhar que cadastrar errado
     if "atividade_principal" not in data:

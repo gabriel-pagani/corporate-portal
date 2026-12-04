@@ -19,3 +19,21 @@
   .header { flex-direction: column; align-items: flex-start; }
   h1 { font-size: 26px; }
 }
+
+/* Formulário de cadastro pelo link */
+[hidden] { display: none !important; }
+/* Uma coluna e estreito: a logo da imagem de fundo aparece ao lado */
+.container.narrow { max-width: 720px; }
+#customer-vendor-form .form-grid { grid-template-columns: 1fr; }
+#customer-vendor-form > .button.primary { margin-bottom: 30px; }
+.form-warning { padding: 6px 8px; border-radius: 4px; background: #fff3cd; color: #765b08; font-size: 13px; }
+#customer-vendor-form > .form-warning { margin-bottom: 14px; }
+/* Sim/Não lado a lado: o RadioSelect põe as opções numa div com o id do campo */
+.field > div[id] { display: flex; gap: 20px; min-height: 38px; align-items: center; }
+.field > div[id] label { display: flex; align-items: center; gap: 6px; font-size: 15px; color: #333; cursor: pointer; }
+.field input[type="radio"], .field input[type="checkbox"] { width: auto; min-height: 0; padding: 0; margin: 0; }
+.checkbox-label { display: flex; align-items: center; gap: 6px; font-size: 15px; color: #333; }
+.current-file { color: #666; font-size: 13px; overflow-wrap: anywhere; }
+.generated-link { display: flex; gap: 8px; margin-top: 14px; }
+.generated-link input { flex: 1; min-height: 38px; padding: 8px 10px; border: 1px solid #ddd; border-radius: 4px; }
+.page-links { margin-top: 6px; font-size: 14px; }

@@ -1,0 +1,22 @@
+{% extends 'global/global.html' %}
+{% load static %}
+
+{% block title %}{{ title }}{% endblock %}
+{% block head %}
+<link href="{% static 'app/css/toners.css' %}" rel="stylesheet">
+<link href="{% static 'app/css/create-form.css' %}" rel="stylesheet">
+<link href="{% static 'app/css/customers-vendors.css' %}" rel="stylesheet">
+{% endblock %}
+
+{% block body %}
+<main class="container narrow">
+    <div class="header">
+        <img src="{% static 'global/images/black_logo.png' %}" alt="Grupo SMI" class="logo">
+        <div class="header-text"><h1>{{ title }}</h1></div>
+    </div>
+    <section class="card">
+        <p>{{ text }}</p>
+        {% if perms.app.register_customers_suppliers %}<p><a href="{% url 'app:customer-vendor-forms' %}">Voltar aos cadastros</a></p>{% endif %}
+    </section>
+</main>
+{% endblock %}

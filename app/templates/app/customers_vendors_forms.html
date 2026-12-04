@@ -1,0 +1,61 @@
+{% extends 'global/global.html' %}
+{% load static %}
+
+{% block title %}Formulários de cadastro{% endblock %}
+{% block head %}
+<link href="{% static 'app/css/toners.css' %}" rel="stylesheet">
+<link href="{% static 'app/css/create-form.css' %}" rel="stylesheet">
+<link href="{% static 'app/css/customers-vendors.css' %}" rel="stylesheet">
+<script src="{% static 'app/js/customers-vendors-form.js' %}" defer></script>
+{% endblock %}
+
+{% block body %}
+<main class="container">
+    <div class="header">
+        <a href="{% url 'app:customers-vendors' %}"><img src="{% static 'global/images/black_logo.png' %}" alt="Voltar a Clientes e Fornecedores" class="logo"></a>
+        <div class="header-text"><h1>Formulários de cadastro</h1></div>
+    </div>
+    <section class="card">
+        <h2>Gerar link</h2>
+        <form method="post" class="form-grid" id="link-form">
+            {% csrf_token %}
+            {% for field in form %}
+            <div class="field" data-link-field="{{ field.name }}">
+                <label for="{{ field.id_for_label }}">{{ field.label }}</label>
+                {{ field }}
+                {% for error in field.errors %}<p class="form-warning">{{ error }}</p>{% endfor %}
+            </div>
+            {% endfor %}
+            <button type="submit" class="button primary">Gerar link</button>
+        </form>
+        {% if link_url %}
+        <div class="generated-link">
+            <input type="text" id="generated-link" value="{{ link_url }}" readonly>
+            <button type="button" class="button" id="copy-link">Copiar</button>
+        </div>
+        {% endif %}
+    </section>
+    <section class="card">
+        <h2>Cadastros recebidos</h2>
+        {% if registrations %}
+        <div class="table-wrapper">
+            <table>
+                <thead><tr><th>CNPJ / CPF</th><th>Razão social / Nome</th><th>Alterado em</th><th></th></tr></thead>
+                <tbody>
+                    {% for registration in registrations %}
+                    <tr>
+                        <td>{{ registration.document }}</td>
+                        <td>{{ registration.name }}</td>
+                        <td>{{ registration.updated_at|date:'d/m/Y H:i' }}</td>
+                        <td><a class="button small" href="{% url 'app:customer-vendor-edit' registration.document %}">Editar</a></td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% else %}
+        <p>Nenhum cadastro recebido.</p>
+        {% endif %}
+    </section>
+</main>
+{% endblock %}

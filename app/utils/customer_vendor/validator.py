@@ -16,3 +16,15 @@ def is_valid_cnpj(cnpj: str) -> bool:
             return False
 
     return True
+
+
+def is_valid_cpf(cpf: str) -> bool:
+    if len(cpf) != 11 or not cpf.isdigit() or cpf == cpf[0] * 11:
+        return False
+
+    for size in (9, 10):
+        dv = sum(int(digit) * weight for digit, weight in zip(cpf, range(size + 1, 1, -1))) * 10 % 11 % 10
+        if cpf[size] != str(dv):
+            return False
+
+    return True
