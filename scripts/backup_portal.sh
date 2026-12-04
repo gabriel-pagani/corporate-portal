@@ -9,8 +9,8 @@
 #   gpg --decrypt portal-....sql.gpg > portal-....sql
 #   make restore-database file=portal-....sql
 #
-# O dump não traz os arquivos do media_volume: os documentos da biblioteca e as
-# fotos das notas de despesa, que são comprovante. Eles vão cifrados, um a um, para a pasta media/ do destino, na mesma árvore
+# O dump não traz os arquivos do media_volume, como os documentos da biblioteca.
+# Eles vão cifrados, um a um, para a pasta media/ do destino, na mesma árvore
 # de pastas do volume. Para restaurar, copie a pasta media/ da rede, e na cópia:
 #   find media -name '*.gpg' -exec sh -c 'gpg --decrypt "$1" > "${1%.gpg}" && rm "$1"' _ {} \;
 #   docker compose -f deploy/docker-compose.yml cp media/. django:/app/media_root/

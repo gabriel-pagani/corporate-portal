@@ -51,7 +51,7 @@ services:
     image: intranet-django
     expose:
       - "8000"
-    # Os documentos da biblioteca e as fotos das notas de despesa ficam no
+    # Os documentos da biblioteca ficam no
     # media_volume, servidos só pelo django, que confere quem pode ver cada um. O dump do banco
     # não os inclui: o scripts/backup_portal.sh leva os arquivos à parte.
     volumes:
@@ -91,7 +91,6 @@ services:
     volumes:
       - ../app:/app/app
       - ../journey_audit:/app/journey_audit
-      - ../expenses:/app/expenses
       - ../project:/app/project
       - ../templates:/app/templates
       - ../static:/app/static
