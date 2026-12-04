@@ -381,18 +381,18 @@ def test_qive_fills_the_form_fields(client, qive):
 
 
 @pytest.mark.django_db
-def test_qive_stops_after_ten_lookups_per_hour_per_link(client, qive):
+def test_qive_allows_one_lookup_every_six_minutes_per_link(client, qive):
     from django.core.cache import cache
     link = make_link()
     url = reverse('app:customer-vendor-add-qive', args=[link.token])
-    statuses = [client.get(url, {'cnpj': CNPJ}).status_code for _ in range(11)]
-    assert statuses == [200] * 10 + [429]
-    # Outro link tem a própria cota
+    with patch('app.views.customers_vendors.cache.add', wraps=cache.add) as add:
+        assert client.get(url, {'cnpj': CNPJ}).status_code == 200
+    assert add.call_args.kwargs['timeout'] == 360
+    assert client.get(url, {'cnpj': CNPJ}).status_code == 429
+    assert qive.call_count == 1
+    # Outro link tem a própria vez
     assert client.get(reverse('app:customer-vendor-add-qive', args=[make_link().token]), {'cnpj': CNPJ}).status_code == 200
-    # A janela é de uma hora: passada, volta a consultar
-    with patch('app.views.customers_vendors.cache.add') as add:
-        client.get(url, {'cnpj': CNPJ})
-    assert add.call_args.kwargs['timeout'] == 3600
+    # Passados os 6 minutos, a chave vence e volta a consultar
     cache.delete(f'customer-vendor-qive:link:{link.pk}')
     assert client.get(url, {'cnpj': CNPJ}).status_code == 200
 
@@ -400,8 +400,7 @@ def test_qive_stops_after_ten_lookups_per_hour_per_link(client, qive):
 @pytest.mark.django_db
 def test_internal_qive_is_limited_per_user(client, operator, qive):
     url = reverse('app:customer-vendor-edit-qive', args=[CNPJ])
-    statuses = [client.get(url).status_code for _ in range(11)]
-    assert statuses == [200] * 10 + [429]
+    assert [client.get(url).status_code for _ in range(2)] == [200, 429]
 
 
 @pytest.mark.django_db

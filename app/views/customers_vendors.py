@@ -26,8 +26,8 @@ from django.views.decorators.http import require_GET, require_POST, require_http
 
 PERMISSION = 'app.register_customers_suppliers'
 
-# Consultas à Qive por hora, por link (ou por usuário, na edição interna), para não gastar a cota
-MAX_QIVE_LOOKUPS = 10
+# Uma consulta à Qive a cada 6 minutos, por link (ou por usuário, na edição interna), para não gastar a cota
+QIVE_INTERVAL = 6 * 60
 
 # O formulário completa o endereço pelo CEP direto no ViaCEP, sem passar pelo
 # portal. Só as páginas dele podem chamar o ViaCEP; o resto do portal não.
@@ -230,10 +230,9 @@ def _qive(cnpj):
 
 
 def _limited_qive(key, cnpj):
-    # Janela de uma hora a partir da primeira consulta
-    cache.add(key, 0, timeout=60 * 60)
-    if cache.incr(key) > MAX_QIVE_LOOKUPS:
-        return JsonResponse({'detail': 'Limite de consultas do CNPJ atingido. Tente de novo em uma hora.'}, status=429)
+    # O add só grava se a chave não existe: a próxima consulta só passa depois que ela vence
+    if not cache.add(key, True, timeout=QIVE_INTERVAL):
+        return JsonResponse({'detail': 'Aguarde para consultar o CNPJ de novo.'}, status=429)
     return _qive(cnpj)
 
 
