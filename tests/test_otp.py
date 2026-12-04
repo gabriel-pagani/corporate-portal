@@ -16,7 +16,7 @@ from django_otp.plugins.otp_totp.models import TOTPDevice
 
 from app.models import User
 from app.utils.otp import secret_of
-from app.views import PENDING_LOGIN, PENDING_LOGIN_TIMEOUT
+from app.views.auth import PENDING_LOGIN, PENDING_LOGIN_TIMEOUT
 from tests.conftest import sign_in
 
 

@@ -1,0 +1,102 @@
+from app.models import ServiceAccess
+from app.utils.dashboards.access import get_user_dashboards
+from app.utils.services import track_access
+from django.shortcuts import render, get_object_or_404
+from django.http import JsonResponse
+from django.contrib.auth.decorators import login_required
+from django.views.decorators.http import require_POST
+
+
+@login_required
+@track_access(ServiceAccess.DASHBOARDS)
+def dashboards_view(request):
+    user = request.user
+    dashboards = get_user_dashboards(user)
+
+    dashboards_dict = {'Favoritos': []}
+    for dashboard in dashboards:
+        is_fav = user in dashboard.fav_by.all()
+        sector = dashboard.sector.name if dashboard.sector else 'Sem Setor'
+        dashboard_payload = {
+            'id': dashboard.id,
+            'title': dashboard.title,
+            'url': dashboard.get_absolute_url(),
+            'status': dashboard.status,
+            'is_fav': is_fav,
+            'sector': sector,
+        }
+
+        if is_fav:
+            dashboards_dict['Favoritos'].append(dashboard_payload)
+            continue
+
+        dashboards_dict.setdefault(sector, []).append(dashboard_payload)
+
+    if not dashboards_dict['Favoritos']:
+        del dashboards_dict['Favoritos']
+
+    if 'Sem Setor' in dashboards_dict:
+        dashboards_dict['Sem Setor'] = dashboards_dict.pop('Sem Setor')
+
+    return render(request, 'app/dashboards.html', {
+        'dashboards': dashboards_dict
+    })
+
+
+@login_required
+@track_access(ServiceAccess.DASHBOARDS)
+def dashboard_view(request, dashboard_id):
+    user = request.user
+    current_dashboard = get_object_or_404(get_user_dashboards(user), id=dashboard_id)
+    dashboards = get_user_dashboards(user)
+
+    dashboards_dict = {'Favoritos': []}
+    for dashboard in dashboards:
+        is_fav = user in dashboard.fav_by.all()
+        sector = dashboard.sector.name if dashboard.sector else 'Sem Setor'
+        dashboard_payload = {
+            'id': dashboard.id,
+            'title': dashboard.title,
+            'url': dashboard.get_absolute_url(),
+            'status': dashboard.status,
+            'is_fav': is_fav,
+            'sector': sector,
+        }
+
+        if is_fav:
+            dashboards_dict['Favoritos'].append(dashboard_payload)
+            continue
+
+        dashboards_dict.setdefault(sector, []).append(dashboard_payload)
+
+    if not dashboards_dict['Favoritos']:
+        del dashboards_dict['Favoritos']
+
+    if 'Sem Setor' in dashboards_dict:
+        dashboards_dict['Sem Setor'] = dashboards_dict.pop('Sem Setor')
+
+    current_dashboard = {
+        'id': current_dashboard.id,
+        'url_iframe': current_dashboard.metabase_url or current_dashboard.powerbi_url or '',
+    }
+
+    return render(request, 'app/dashboards.html', {
+        'current_dashboard': current_dashboard,
+        'dashboards': dashboards_dict
+    })
+
+
+@login_required
+@require_POST
+def favorite_dashboard(request, dashboard_id):
+    user = request.user
+    dashboard = get_object_or_404(get_user_dashboards(user), id=dashboard_id)
+
+    if user in dashboard.fav_by.all():
+        dashboard.fav_by.remove(user)
+        is_favorite = False
+    else:
+        dashboard.fav_by.add(user)
+        is_favorite = True
+
+    return JsonResponse({'status': 'success', 'is_favorite': is_favorite})

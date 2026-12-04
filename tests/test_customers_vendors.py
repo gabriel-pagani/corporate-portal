@@ -26,7 +26,7 @@ def test_registration_requires_login_and_permission(client):
     url = reverse('app:customers-vendors')
     assert client.get(url).status_code == 302
     client.force_login(User.objects.create_user(username='sem-permissao'))
-    with patch('app.views.register_customers_vendors') as register:
+    with patch('app.views.customers_vendors.register_customers_vendors') as register:
         assert client.get(url).status_code == 403
         assert client.post(url, {'cnpj': '123'}).status_code == 403
         register.assert_not_called()
@@ -41,7 +41,7 @@ def test_registration_shows_service_message(client, operator, status):
         'summary': {'total': 1, 'created': 0, 'updated': 0, 'deactivated': 0, 'errors': 0},
         'results': [{'cnpj': entry['cnpj'], 'status': status, 'message': 'Mensagem do cadastro <teste>'}],
     }
-    with patch('app.views.register_customers_vendors', return_value=data) as register:
+    with patch('app.views.customers_vendors.register_customers_vendors', return_value=data) as register:
         response = client.post(reverse('app:customers-vendors'), entry)
     register.assert_called_once_with([entry])
     assert response.status_code == 200
@@ -54,7 +54,7 @@ def test_registration_shows_service_message(client, operator, status):
 def test_registration_enforces_csrf(operator):
     client = Client(enforce_csrf_checks=True)
     client.force_login(operator)
-    with patch('app.views.register_customers_vendors') as register:
+    with patch('app.views.customers_vendors.register_customers_vendors') as register:
         assert client.post(reverse('app:customers-vendors'), {'cnpj': '123'}).status_code == 403
         register.assert_not_called()
 
@@ -82,7 +82,7 @@ def test_batch_registration_preserves_failed_entries(client, operator):
             {'status': 'error', 'message': 'Segundo com erro'},
         ],
     }
-    with patch('app.views.register_customers_vendors', return_value=data) as register:
+    with patch('app.views.customers_vendors.register_customers_vendors', return_value=data) as register:
         response = client.post(reverse('app:customers-vendors'), {
             'customers_vendors': json.dumps(entries),
         })
@@ -95,7 +95,7 @@ def test_batch_registration_preserves_failed_entries(client, operator):
 @pytest.mark.django_db
 @pytest.mark.parametrize('payload', ['[]', '{}', 'invalid'])
 def test_invalid_batch_does_not_register(client, operator, payload):
-    with patch('app.views.register_customers_vendors') as register:
+    with patch('app.views.customers_vendors.register_customers_vendors') as register:
         response = client.post(reverse('app:customers-vendors'), {'customers_vendors': payload})
     register.assert_not_called()
     assert response.context['batch_error']
@@ -109,7 +109,7 @@ def test_invalid_batch_does_not_register(client, operator, payload):
 ])
 def test_batch_validates_all_entries_before_registration(client, operator, invalid):
     entries = [{'cnpj': '04.252.011/0001-10', 'type': 'f'}, invalid]
-    with patch('app.views.register_customers_vendors') as register:
+    with patch('app.views.customers_vendors.register_customers_vendors') as register:
         response = client.post(reverse('app:customers-vendors'), {'customers_vendors': json.dumps(entries)})
     register.assert_not_called()
     assert response.context['batch_error'].startswith('Cadastro 2:')
@@ -655,7 +655,7 @@ def test_api_rejects_more_than_ten_cnpjs(client, settings):
     settings.API_TOKEN = 'token'
     url = reverse('app:customers-vendors-api')
     data = {'summary': {'total': 10, 'created': 10, 'updated': 0, 'deactivated': 0, 'errors': 0}, 'results': []}
-    with patch('app.views.register_customers_vendors', return_value=data) as register:
+    with patch('app.views.customers_vendors.register_customers_vendors', return_value=data) as register:
         too_many = client.post(url, json.dumps(_entries(11)), content_type='application/json', HTTP_X_API_KEY='token')
         register.assert_not_called()
         ok = client.post(url, json.dumps(_entries(10)), content_type='application/json', HTTP_X_API_KEY='token')
@@ -668,7 +668,7 @@ def test_api_rejects_more_than_ten_cnpjs(client, settings):
 @pytest.mark.django_db
 def test_screen_rejects_more_than_ten_cnpjs_and_keeps_the_list(client, operator):
     entries = _entries(11)
-    with patch('app.views.register_customers_vendors') as register:
+    with patch('app.views.customers_vendors.register_customers_vendors') as register:
         response = client.post(reverse('app:customers-vendors'), {'customers_vendors': json.dumps(entries)})
     register.assert_not_called()
     assert response.context['batch_error'] == 'Cadastre no máximo 10 CNPJs por vez.'

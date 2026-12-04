@@ -7,7 +7,7 @@ from django.views.decorators.http import require_http_methods, require_POST
 
 from app.models import ServiceAccess
 from app.utils.services import track_access
-from app.views import form_errors_response, json_permission_required, parse_json_body
+from app.utils.request import form_errors_response, json_permission_required, parse_json_body
 from journey_audit.audit import (
     EMPLOYEE_INDICATORS, catalog, competencies_queryset, competency_payload, current_period, employee_comparison,
     evolution, import_report, indicators, occurrence_leaves, odd_punches_recurrence, register_treatment, serialize_bank_hours_note, serialize_competency,

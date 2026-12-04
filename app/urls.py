@@ -1,11 +1,14 @@
 from django.urls import path
 from django.views.generic import RedirectView
-from app.views import (
-    home_view, contacts_view, dashboards_view, dashboard_view, favorite_dashboard,
-    login_view, logout_view, customers_vendors_api, toners_view, toners_api, toner_api,
-    toner_movements_api, toner_requests_api, notifications_view, notifications_api, notification_read_api,
-    notifications_read_all_api, contact_update_api, customers_vendors_view, login_token_view, otp_setup_view,
-    tickets_view, home_layout_api, library_view, library_download_view, library_preview_view, library_folders_api, library_folder_api,
+from app.views.auth import login_view, logout_view, login_token_view, otp_setup_view
+from app.views.home import home_view, tickets_view, home_layout_api
+from app.views.contacts import contacts_view, contact_update_api
+from app.views.dashboards import dashboards_view, dashboard_view, favorite_dashboard
+from app.views.customers_vendors import customers_vendors_view, customers_vendors_api
+from app.views.toners import toners_view, toners_api, toner_api, toner_movements_api, toner_requests_api
+from app.views.notifications import notifications_view, notifications_api, notification_read_api, notifications_read_all_api
+from app.views.library import (
+    library_view, library_download_view, library_preview_view, library_folders_api, library_folder_api,
     library_documents_api, library_document_api,
 )
 

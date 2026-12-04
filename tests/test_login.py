@@ -4,7 +4,7 @@ from django.core.cache import cache
 from django.urls import reverse
 from app.models import User
 from app.utils import throttle
-from app.views import LOGIN_THROTTLED_ERROR
+from app.views.auth import LOGIN_THROTTLED_ERROR
 
 
 # O client.login() não serve aqui: ele chama o authenticate() sem request, e o
