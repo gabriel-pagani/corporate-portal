@@ -1,6 +1,6 @@
 from datetime import datetime, timedelta
 from app.models import User
-from app.forms import LoginForm
+from app.forms.auth import LoginForm
 from app.utils import otp, throttle
 from django.shortcuts import render, redirect
 from django.urls import reverse

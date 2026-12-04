@@ -1,6 +1,6 @@
 import requests
 from app.models import ServiceAccess, Toner, TonerLocation, TonerMovement
-from app.forms import TonerForm, TonerUpdateForm, TonerMovementForm
+from app.forms.toners import TonerForm, TonerUpdateForm, TonerMovementForm
 from app.utils.services import track_access
 from app.utils.toners.stock import (
     serialize_toner, serialize_movement, serialize_request_item, register_movement, request_toners,

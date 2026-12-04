@@ -8,7 +8,7 @@ from django.contrib.admin.sites import site
 from django.contrib.auth.models import Group, Permission
 from django.core.exceptions import ValidationError
 from django.urls import reverse
-from app.admin import TonerRequestAdmin
+from app.admin.toners import TonerRequestAdmin
 from app.models import Notification, User, Toner, TonerLocation, TonerMovement, TonerRequest
 from app.utils.toners.stock import register_movement
 

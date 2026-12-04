@@ -1,6 +1,7 @@
 import pytest
 from django.contrib.admin.sites import site
-from app.admin import DashboardAdmin, SectorAdmin
+from app.admin.dashboards import DashboardAdmin
+from app.admin.users import SectorAdmin
 from app.models import Dashboard, Sector
 
 

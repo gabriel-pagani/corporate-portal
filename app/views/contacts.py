@@ -1,5 +1,5 @@
 from app.models import Contact, Sector, ServiceAccess, User
-from app.forms import ContactForm
+from app.forms.contacts import ContactForm
 from app.utils.services import track_access
 from django.shortcuts import render, get_object_or_404, redirect
 from django.http import JsonResponse

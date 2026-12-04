@@ -1,5 +1,5 @@
 from app.models import LibraryDocument, LibraryFolder, ServiceAccess
-from app.forms import LibraryDocumentForm, LibraryFolderForm
+from app.forms.library import LibraryDocumentForm, LibraryFolderForm
 from app.utils.services import track_access
 from app.utils.library import (
     ALLOWED_EXTENSIONS, MAX_FILE_SIZE, PREVIEW_CONTENT_TYPES, TEXT_PREVIEW_BYTES, file_extension,
