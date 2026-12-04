@@ -542,57 +542,6 @@ def test_create_customer_vendor_sends_the_fixed_fields(rm_session):
     assert (sent['entityType'], sent['stateRegister']) == ('J', '222')
 
 
-def test_update_customer_vendor_logs_what_changes(rm_session, caplog):
-    import logging
-    from app.utils.customer_vendor.rm import update_customer_vendor
-    caplog.set_level(logging.DEBUG, logger='app.customer_vendor')
-    rm_session.get.return_value = _response(payload={
-        'name': 'Antigo', 'address': {'city': {'cityInternalId': '9', 'cityDescription': 'Antiga'}},
-    })
-    update_customer_vendor(companyId='1', code='C00001', **LOOKUP_FIELDS)
-    assert 'RM: cadastro antes da alteração na coligada 1 (C00001)' in caplog.text
-    assert '"cityDescription": "Antiga"' in caplog.text
-    assert 'RM: PUT na coligada 1 (C00001)' in caplog.text
-    assert "name: 'Antigo' -> 'Empresa Ltda'" in caplog.text
-    assert "address.city.cityDescription: 'Antiga' -> None" in caplog.text
-
-
-def test_rm_error_logs_the_response_body(rm_session, caplog):
-    import logging
-    from app.utils.customer_vendor.rm import update_customer_vendor
-    caplog.set_level(logging.DEBUG, logger='app.customer_vendor')
-    rm_session.get.return_value = _response(payload={'name': 'Antigo'})
-    rm_session.put.return_value = _response(400)
-    rm_session.put.return_value.text = '{"message": "Campo inválido"}'
-    with pytest.raises(requests.HTTPError):
-        update_customer_vendor(companyId='1', code='C00001', **LOOKUP_FIELDS)
-    assert 'HTTP 400' in caplog.text and 'Campo inválido' in caplog.text
-
-
-@pytest.mark.django_db
-def test_registration_logs_each_step(caplog):
-    import logging
-    ContributorCnae.objects.create(code='41', counts=True)
-    ContributorLegalNature.objects.create(code='2', counts=True)
-    caplog.set_level(logging.DEBUG, logger='app.customer_vendor')
-    _register(SP_ACTIVE)
-    titles = [record.args[0] for record in caplog.records if record.name == 'app.customer_vendor']
-    assert titles == [
-        'Cadastros na FCFO (coligada: CODCFO)', 'Qive (cnpj_lookup)', 'Situação na Receita: ATIVA',
-        'ReceitaWS (ccc_lookup)', 'IE da UF SP (state_registration)', 'CNAEs (ContributorCnae.covers)',
-        'Natureza jurídica (ContributorLegalNature.match)', 'Contribuinte (contributor)', 'Campos para o RM', 'CODCFO por coligada (company_codes)', 'FCFO atualizada',
-    ]
-    assert '"41": true' in caplog.text
-    assert '1 - Contribuinte' in caplog.text
-
-
-def test_log_step_does_nothing_while_the_log_is_off():
-    from app.utils.customer_vendor.logs import log_step
-    value = Mock()
-    log_step('etapa', value)
-    value.assert_not_called()
-
-
 def _register_with_status(status, existing):
     """Cadastro com a situação da Receita trocada; devolve o resultado e os mocks do RM e da ReceitaWS."""
     from app.utils.customer_vendor.registration import register_customers_vendors
@@ -683,47 +632,3 @@ def test_registration_result_carries_name_situation_and_contributor():
     result, _ = _register(SP_ACTIVE)
     item = result['results'][0]
     assert (item['name'], item['situation'], item['contributor']) == ('Empresa Ltda', 'ATIVA', 'Contribuinte')
-
-
-def _dry_run(status, existing):
-    from app.utils.customer_vendor.registration import register_customer_vendor
-    with patch('app.utils.customer_vendor.registration.execute_query', side_effect=[existing]) as query, \
-            patch('app.utils.customer_vendor.registration.cnpj_lookup', return_value={**QIVE_DATA, 'status': status}), \
-            patch('app.utils.customer_vendor.registration.ccc_lookup', side_effect=SP_ACTIVE), \
-            patch('app.utils.customer_vendor.registration.create_new_customer_vendor') as create, \
-            patch('app.utils.customer_vendor.registration.update_customer_vendor') as update, \
-            patch('app.utils.customer_vendor.registration.deactivate_customer_vendor') as deactivate:
-        result = register_customer_vendor('11222333000181', 'c', dry_run=True)
-    # Só a consulta dos cadastros na FCFO: nenhum UPDATE e nenhuma chamada de gravação no RM
-    assert query.call_count == 1
-    for mock in (create, update, deactivate):
-        mock.assert_not_called()
-    return result
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize('existing, action, codcfo', [([], 'cadastrado', ''), ([(1, 'C00010')], 'atualizado', 'C00010')])
-def test_registration_dry_run_classifies_without_writing(existing, action, codcfo):
-    ContributorCnae.objects.create(code='4120400', counts=True)
-    ContributorLegalNature.objects.create(code='2', counts=True)
-    result = _dry_run('ATIVA', existing)
-    assert result['status'] == 'simulated' and result['codcfo'] == codcfo
-    assert (result['name'], result['situation'], result['contributor']) == ('Empresa Ltda', 'ATIVA', 'Contribuinte')
-    assert f'seria {action}' in result['message']
-
-
-@pytest.mark.django_db
-def test_registration_dry_run_does_not_deactivate_a_closed_cnpj():
-    result = _dry_run('BAIXADA', [(1, 'C00010')])
-    assert result['status'] == 'simulated' and 'seria inativado' in result['message']
-    assert result['situation'] == 'BAIXADA'
-
-
-@pytest.mark.django_db
-def test_irregular_situation_error_carries_name_and_situation():
-    from app.utils.customer_vendor.registration import RegistrationError, register_customer_vendor
-    with patch('app.utils.customer_vendor.registration.execute_query', side_effect=[[]]), \
-            patch('app.utils.customer_vendor.registration.cnpj_lookup', return_value={**QIVE_DATA, 'status': 'INAPTA'}):
-        with pytest.raises(RegistrationError) as error:
-            register_customer_vendor('11222333000181', 'c')
-    assert error.value.info == {'name': 'Empresa Ltda', 'situation': 'INAPTA'}

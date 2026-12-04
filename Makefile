@@ -58,32 +58,3 @@ terminal:
 logs:
 	@$(COMPOSE) logs -f $(container)
 
-# Carga dos clientes e fornecedores da FCFO (manage.py update_customers_vendors).
-# Piloto: make customers-vendors-update args="--limit 3". A base inteira leva mais
-# de 24 h: rode dentro do tmux. Parar e rodar de novo continua de onde parou.
-CUSTOMERS_VENDORS = /app/media_root/atualizacao_clientes_fornecedores
-
-customers-vendors-update:
-	@$(COMPOSE) exec django python manage.py update_customers_vendors $(args)
-
-customers-vendors-report:
-	@$(COMPOSE) exec -T django sh -c 'cat $(CUSTOMERS_VENDORS).csv; echo; du -sh $(CUSTOMERS_VENDORS); ls $(CUSTOMERS_VENDORS) | wc -l'
-
-customers-vendors-errors:
-	@$(COMPOSE) exec -T django grep ',error,' $(CUSTOMERS_VENDORS).csv || echo "Nenhum erro."
-
-customers-vendors-log:
-	@test -n "$(cnpj)" || { echo "use: make customers-vendors-log cnpj=00.007.762/0001-10" >&2; exit 1; }
-	@$(COMPOSE) exec -T django cat $(CUSTOMERS_VENDORS)/$$(echo "$(cnpj)" | tr -cd 0-9).log
-
-# Os logs guardam dados bancários e de contato: mesmo cuidado do backup do banco
-customers-vendors-archive:
-	@mkdir -p -m 700 backups
-	@umask 077; FILE="backups/clientes-fornecedores-$$(date +%Y%m%d-%H%M%S).tar.gz"; \
-	$(COMPOSE) exec -T django tar czf - -C /app/media_root atualizacao_clientes_fornecedores.csv atualizacao_clientes_fornecedores > "$$FILE" \
-		&& echo "$$FILE" || { rm -f "$$FILE"; exit 1; }
-
-# Sem o CSV a próxima rodada recomeça a base inteira e gasta a cota de novo
-customers-vendors-clean:
-	@test "$(confirm)" = sim || { echo "apaga o CSV e os logs da carga. use: make customers-vendors-clean confirm=sim" >&2; exit 1; }
-	@$(COMPOSE) exec -T django rm -rf $(CUSTOMERS_VENDORS).csv $(CUSTOMERS_VENDORS)

@@ -84,10 +84,7 @@ find "$DESTINATION" -maxdepth 1 -type f \
 # arquivo sai do portal: a foto da nota é comprovante.
 MEDIA="$(docker volume inspect --format '{{ .Mountpoint }}' "$MEDIA_VOLUME")"
 
-# A carga de clientes e fornecedores (manage.py update_customers_vendors) fica de
-# fora: o CSV cresce e os logs são refeitos, e aqui só vai a primeira versão de
-# cada arquivo. Para guardar uma cópia, make customers-vendors-archive.
-(cd "$MEDIA" && find . -type f -not -path './atualizacao_clientes_fornecedores*' -print0) | while IFS= read -r -d '' file; do
+(cd "$MEDIA" && find . -type f -print0) | while IFS= read -r -d '' file; do
     file="${file#./}"
     target="$DESTINATION/media/$file.gpg"
     [ -f "$target" ] && continue

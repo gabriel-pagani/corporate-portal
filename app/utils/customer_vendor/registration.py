@@ -2,10 +2,9 @@ import re
 from collections import Counter
 from time import monotonic
 from app.utils.customer_vendor.connection import execute_query
-from app.utils.customer_vendor.logs import log_step
 from app.models import ContributorCnae, ContributorLegalNature, ContributorState
 from app.utils.customer_vendor.qive import cnpj_lookup
-from app.utils.customer_vendor.receitaws import EXEMPT, MAX_DAYS, NOT_CONTRIBUTOR, ccc_lookup, contributor, state_registration
+from app.utils.customer_vendor.receitaws import EXEMPT, NOT_CONTRIBUTOR, ccc_lookup, contributor, state_registration
 from app.utils.customer_vendor.rm import create_new_customer_vendor, deactivate_customer_vendor, update_customer_vendor
 from app.utils.customer_vendor.validator import is_valid_cnpj
 
@@ -29,14 +28,6 @@ NEXT_CODE_QUERY = """
         'C' + RIGHT('00000' + CAST((CAST(SUBSTRING((SELECT TOP 1 CODCFO FROM FCFO WHERE CODCFO LIKE 'C%' AND CODCOLIGADA in (1,5,6) ORDER BY CODCFO DESC), 2, 5) AS INT) + 1) AS VARCHAR), 5) AS COD_CLI,
         'A' + RIGHT('00000' + CAST((CAST(SUBSTRING((SELECT TOP 1 CODCFO FROM FCFO WHERE CODCFO LIKE 'A%' AND CODCOLIGADA in (1,5,6) ORDER BY CODCFO DESC), 2, 5) AS INT) + 1) AS VARCHAR), 5) AS COD_CLIFOR
 """
-
-
-class RegistrationError(RuntimeError):
-    """Erro depois da consulta à Qive: leva a razão social e a situação para o relatório do comando."""
-
-    def __init__(self, message: str, info: dict):
-        super().__init__(message)
-        self.info = info
 
 
 def format_cnpj(cnpj: str) -> str:
@@ -91,11 +82,8 @@ def company_codes(existing: dict, type_: str) -> dict:
     return codes
 
 
-def register_customer_vendor(cnpj: str, type_: str, days: int = MAX_DAYS, dry_run: bool = False) -> dict:
-    """Cadastra o CNPJ nas coligadas, ou atualiza onde ele já existe. Retorna o resultado da operação.
-
-    Com `dry_run`, só classifica: consulta Qive e ReceitaWS, mas não grava nada no RM.
-    """
+def register_customer_vendor(cnpj: str, type_: str) -> dict:
+    """Cadastra o CNPJ nas coligadas, ou atualiza onde ele já existe. Retorna o resultado da operação."""
     formatted_cnpj = format_cnpj(cnpj)
     label = TYPE_LABELS[type_]
 
@@ -107,23 +95,16 @@ def register_customer_vendor(cnpj: str, type_: str, days: int = MAX_DAYS, dry_ru
     per_company = Counter(str(company_id) for company_id, _ in rows)
     repeated = ', '.join(f'{company_id}: {count}' for company_id, count in sorted(per_company.items()) if count > 1)
     if repeated:
-        log_step('Cadastros na FCFO (coligada: CODCFO)', [f'{company_id}|{code.strip()}' for company_id, code in rows])
         raise RuntimeError(f'CNPJ com mais de um cadastro na mesma coligada ({repeated}): acerte no RM.')
     existing = {str(company_id): code.strip() for company_id, code in rows}
-    log_step('Cadastros na FCFO (coligada: CODCFO)', existing or 'Nenhum: cadastro novo.')
 
     data = cnpj_lookup(cnpj=cnpj)
-    log_step('Qive (cnpj_lookup)', data)
     status = data['status'].upper()
     info = {'name': data['name'], 'situation': status}
 
     # Baixada é definitiva: o cadastro existente só é inativado, sem gastar consulta da ReceitaWS
     if status == 'BAIXADA' and existing:
-        log_step(f'Situação na Receita: {status}', 'Já existe no RM: só inativa.')
         codcfo = ', '.join(dict.fromkeys(existing.values()))
-        if dry_run:
-            return {'cnpj': formatted_cnpj, 'status': 'simulated', 'codcfo': codcfo, **info,
-                    'message': 'Simulação: seria inativado, nada foi gravado.'}
         for company_id, code in existing.items():
             deactivate_customer_vendor(companyId=company_id, code=code)
         return {
@@ -135,47 +116,29 @@ def register_customer_vendor(cnpj: str, type_: str, days: int = MAX_DAYS, dry_ru
         }
 
     if status != 'ATIVA':
-        log_step(f'Situação na Receita: {status}', 'Irregular: para aqui.')
-        raise RegistrationError('CNPJ com situação irregular', info)
-    log_step(f'Situação na Receita: {status}', 'Segue para a ReceitaWS.')
+        raise RuntimeError('CNPJ com situação irregular')
 
     # Consultado só depois da situação, para não gastar cota da ReceitaWS com CNPJ irregular
-    registrations = ccc_lookup(cnpj, days)
-    log_step('ReceitaWS (ccc_lookup)', registrations)
+    registrations = ccc_lookup(cnpj)
     registration = state_registration(registrations, data['stateCode'])
-    log_step(f"IE da UF {data['stateCode']} (state_registration)", registration or 'Sem IE nessa UF.')
 
     matched = ContributorCnae.matches(data['cnaes'])
     has_cnae = ContributorCnae.covers(data['cnaes'], matched)
-    log_step('CNAEs (ContributorCnae.covers)', {
-        'cnaes_do_cnpj': data['cnaes'], 'cadastrados_que_casam': matched, 'covers': has_cnae,
-    })
     nature = ContributorLegalNature.match(data['legalNature'])
-    log_step('Natureza jurídica (ContributorLegalNature.match)', {
-        'natureza_do_cnpj': data['legalNature'],
-        'cadastro_que_casa': {nature.code: nature.counts} if nature else None,
-    })
     data['stateRegister'] = registration['ie'] if registration else ''
     # Só a natureza cadastrada que contabiliza deixa o CNAE decidir; sem cadastro ou desmarcada, vence o CNAE
     data['contributor'] = contributor(registration, has_cnae) if nature and nature.counts else NOT_CONTRIBUTOR
     if data['contributor'] == EXEMPT:
         accepts = ContributorState.accepts(data['stateCode'])
-        log_step(f"UF {data['stateCode']} aceita isento? (ContributorState.accepts)", 'Sim.' if accepts else 'Não: vira não contribuinte.')
         if not accepts:
             data['contributor'] = NOT_CONTRIBUTOR
-    log_step('Contribuinte (contributor)', f"{data['contributor']} - {CONTRIBUTOR_LABELS[data['contributor']]}")
     info['contributor'] = CONTRIBUTOR_LABELS[data['contributor']]
-    if dry_run:
-        return {'cnpj': formatted_cnpj, 'status': 'simulated', 'codcfo': ', '.join(dict.fromkeys(existing.values())),
-                **info, 'message': f"Simulação: seria {'atualizado' if existing else 'cadastrado'}, nada foi gravado."}
 
     fields = {key: data[key] for key in (
         'shortName', 'name', 'mainNIF', 'stateRegister', 'zipCode', 'streetType', 'streetName', 'number',
         'districtType', 'district', 'stateCode', 'cityInternalId', 'phoneNumber', 'email', 'contributor',
     )}
-    log_step('Campos para o RM', fields)
     codes = company_codes(existing, type_)
-    log_step('CODCFO por coligada (company_codes)', codes)
 
     for company_id, code in codes.items():
         if company_id in existing:
@@ -189,7 +152,6 @@ def register_customer_vendor(cnpj: str, type_: str, days: int = MAX_DAYS, dry_ru
         "UPDATE FCFO SET CONTRIBUINTE = ?, COMPLEMENTO = ? WHERE CODCOLIGADA IN (1,5,6) AND CGCCFO = ?",
         (data['contributor'], complement, formatted_cnpj),
     )
-    log_step('FCFO atualizada', {'CONTRIBUINTE': data['contributor'], 'COMPLEMENTO': complement})
 
     codcfo = ', '.join(dict.fromkeys(codes.values()))
     if existing:
